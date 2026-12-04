@@ -1,0 +1,1166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Schema Crosswalk — IFC4 / IFC5 / CityGML 3.0</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+
+  :root{
+    --bg: #0a1120;
+    --bg-grid: rgba(255,255,255,0.035);
+    --panel: #101b2e;
+    --panel-2: #0d1626;
+    --border: rgba(255,255,255,0.09);
+    --text: #e7ecf3;
+    --text-dim: #8a97ab;
+    --text-faint: #566072;
+    --ifc4: #57a9e8;
+    --ifc4-dim: #3a6d94;
+    --ifc5: #e0a23d;
+    --ifc5-dim: #94702c;
+    --gml3: #4bd0a0;
+    --gml3-dim: #33846a;
+    --bridge: #c98bff;
+    --gap: #e2596b;
+    --bca: #f2c94c;
+    --bca-dim: #a1901f;
+    --focus: #ffffff;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:'IBM Plex Sans',system-ui,sans-serif; overflow:hidden;}
+
+  .bg-grid{
+    position:fixed; inset:0; pointer-events:none; z-index:0;
+    background-image:
+      linear-gradient(var(--bg-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px);
+    background-size: 36px 36px;
+  }
+
+  .app{position:relative; z-index:1; display:flex; flex-direction:column; height:100vh;}
+
+  header{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:14px 22px; border-bottom:1px solid var(--border);
+    background: linear-gradient(180deg, rgba(16,27,46,0.9), rgba(16,27,46,0.55));
+    backdrop-filter: blur(6px);
+    flex-wrap:wrap; gap:12px;
+  }
+  .brand{display:flex; align-items:baseline; gap:10px;}
+  .brand .mark{font-family:'IBM Plex Mono',monospace; font-size:11px; letter-spacing:0.14em;
+    color:var(--text-faint); border:1px solid var(--border); padding:3px 7px; border-radius:3px;}
+  .brand h1{font-size:16px; font-weight:600; margin:0; letter-spacing:0.01em;}
+  .brand h1 span.a{color:var(--ifc4);}
+  .brand h1 span.b{color:var(--ifc5);}
+  .brand h1 span.c{color:var(--gml3);}
+
+  .controls{display:flex; align-items:center; gap:10px; flex-wrap:wrap;}
+  .toggle{
+    display:flex; align-items:center; gap:6px; font-family:'IBM Plex Mono',monospace;
+    font-size:11.5px; padding:6px 10px; border-radius:5px; border:1px solid var(--border);
+    cursor:pointer; user-select:none; color:var(--text-dim); background:var(--panel-2);
+    transition: all .15s ease;
+  }
+  .toggle:hover{color:var(--text);}
+  .toggle.active[data-c="ifc4"]{border-color:var(--ifc4); color:var(--ifc4); background:rgba(87,169,232,0.08);}
+  .toggle.active[data-c="ifc5"]{border-color:var(--ifc5); color:var(--ifc5); background:rgba(224,162,61,0.08);}
+  .toggle.active[data-c="gml3"]{border-color:var(--gml3); color:var(--gml3); background:rgba(75,208,160,0.08);}
+  .toggle.active[data-c="bca"]{border-color:var(--bca); color:var(--bca); background:rgba(242,201,76,0.1);}
+  .toggle.brief{border-color:var(--bridge); color:var(--bridge); background:rgba(201,139,255,0.06);}
+  .toggle.brief:hover{background:rgba(201,139,255,0.14);}
+  .toggle .dot{width:7px; height:7px; border-radius:50%; background:currentColor;}
+
+  .searchbox{
+    display:flex; align-items:center; gap:6px; background:var(--panel-2);
+    border:1px solid var(--border); border-radius:5px; padding:6px 10px;
+  }
+  .searchbox input{
+    background:none; border:none; outline:none; color:var(--text);
+    font-family:'IBM Plex Mono',monospace; font-size:12px; width:150px;
+  }
+  .searchbox input::placeholder{color:var(--text-faint);}
+
+  .upload-btn{
+    display:flex; align-items:center; gap:7px; font-family:'IBM Plex Mono',monospace;
+    font-size:11.5px; padding:7px 12px; border-radius:5px; border:1px solid var(--bridge);
+    color:var(--bridge); background:rgba(201,139,255,0.08); cursor:pointer;
+    transition: all .15s ease;
+  }
+  .upload-btn:hover{background:rgba(201,139,255,0.16);}
+  input[type=file]{display:none;}
+
+  main{flex:1; display:flex; min-height:0; position:relative;}
+  #canvas-wrap{flex:1; position:relative; min-width:0;}
+  svg{width:100%; height:100%; display:block; cursor:grab;}
+  svg:active{cursor:grabbing;}
+
+  .legend{
+    position:absolute; left:16px; bottom:16px; background:rgba(13,22,38,0.88);
+    border:1px solid var(--border); border-radius:8px; padding:12px 14px;
+    font-family:'IBM Plex Mono',monospace; font-size:10.5px; color:var(--text-dim);
+    backdrop-filter: blur(6px); max-width:260px;
+  }
+  .legend h4{margin:0 0 8px; font-size:10px; letter-spacing:0.08em; color:var(--text-faint); font-weight:600; text-transform:uppercase;}
+  .legend-row{display:flex; align-items:center; gap:7px; margin-bottom:5px;}
+  .legend-line{width:20px; height:0; border-top:2px solid; flex-shrink:0;}
+  .legend-line.dashed{border-top-style:dashed;}
+  .legend-line.dotted{border-top-style:dotted;}
+
+  #sidebar{
+    width:340px; flex-shrink:0; background:var(--panel); border-left:1px solid var(--border);
+    overflow-y:auto; transition: margin-right .2s ease;
+  }
+  #sidebar.hidden{margin-right:-340px;}
+  .side-section{padding:16px 18px; border-bottom:1px solid var(--border);}
+  .side-section h3{
+    font-size:10px; letter-spacing:0.1em; text-transform:uppercase; color:var(--text-faint);
+    margin:0 0 10px; font-weight:600;
+  }
+  .empty-hint{color:var(--text-faint); font-size:12.5px; line-height:1.6;}
+  .empty-hint b{color:var(--text-dim);}
+
+  .node-title{font-family:'IBM Plex Mono',monospace; font-size:15px; font-weight:600; margin:0 0 4px;}
+  .node-cluster-tag{
+    display:inline-block; font-family:'IBM Plex Mono',monospace; font-size:10px;
+    padding:2px 7px; border-radius:3px; letter-spacing:0.05em; margin-bottom:10px;
+  }
+  .node-kind{font-family:'IBM Plex Mono',monospace; font-size:10.5px; color:var(--text-faint); margin-bottom:10px;}
+  .node-desc{font-size:13px; line-height:1.55; color:#c7cede;}
+
+  .rel-list{list-style:none; margin:0; padding:0;}
+  .rel-list li{
+    padding:8px 0; border-bottom:1px solid rgba(255,255,255,0.05); font-size:12px;
+  }
+  .rel-list li:last-child{border-bottom:none;}
+  .rel-verb{color:var(--text-faint); font-family:'IBM Plex Mono',monospace; font-size:10.5px; text-transform:uppercase; letter-spacing:.04em;}
+  .rel-target{font-family:'IBM Plex Mono',monospace; font-weight:500; margin-left:4px;}
+
+  .stat-row{display:flex; justify-content:space-between; font-size:12px; padding:5px 0; color:var(--text-dim);}
+  .stat-row b{color:var(--text); font-family:'IBM Plex Mono',monospace;}
+
+  .bar{height:6px; border-radius:3px; background:rgba(255,255,255,0.07); overflow:hidden; margin-top:4px;}
+  .bar > div{height:100%;}
+
+  .tok-list{display:flex; flex-wrap:wrap; gap:5px; margin-top:8px;}
+  .tok{
+    font-family:'IBM Plex Mono',monospace; font-size:10px; padding:3px 7px; border-radius:3px;
+    background:rgba(255,255,255,0.06); color:var(--text-dim);
+  }
+  .tok.flag{background:rgba(226,89,107,0.14); color:#f2919d;}
+  .tok.hit{background:rgba(75,208,160,0.14); color:var(--gml3);}
+
+  .close-btn{
+    float:right; cursor:pointer; color:var(--text-faint); font-family:'IBM Plex Mono',monospace;
+    font-size:12px; border:1px solid var(--border); border-radius:4px; padding:2px 7px;
+  }
+  .close-btn:hover{color:var(--text);}
+
+  .methodology{
+    font-size:11px; line-height:1.6; color:var(--text-faint); padding:14px 18px;
+  }
+  .methodology b{color:var(--text-dim);}
+
+  #dropzone-overlay{
+    position:fixed; inset:0; z-index:50; display:none; align-items:center; justify-content:center;
+    background:rgba(10,17,32,0.85); backdrop-filter: blur(2px);
+  }
+  #dropzone-overlay.show{display:flex;}
+  .dz-box{
+    border:2px dashed var(--bridge); border-radius:12px; padding:60px 80px; text-align:center;
+    color:var(--bridge); font-family:'IBM Plex Mono',monospace; font-size:14px;
+  }
+
+  #brief-overlay{
+    position:fixed; inset:0; z-index:55; display:none; align-items:center; justify-content:center;
+    background:rgba(10,17,32,0.82); backdrop-filter: blur(3px);
+  }
+  #brief-overlay.show{display:flex;}
+  .brief-box{
+    width:min(640px, 90vw); max-height:80vh; overflow-y:auto; background:var(--panel);
+    border:1px solid var(--border); border-radius:12px; box-shadow:0 24px 60px rgba(0,0,0,0.5);
+  }
+  .brief-header{
+    display:flex; align-items:flex-start; justify-content:space-between; gap:12px;
+    padding:18px 22px; border-bottom:1px solid var(--border); position:sticky; top:0;
+    background:var(--panel);
+  }
+  .brief-header h3{margin:0; font-size:14.5px; font-weight:600; line-height:1.4;}
+  .brief-body{padding:18px 22px; font-size:12.5px; line-height:1.65; color:#c7cede;}
+  .brief-body b{color:var(--text);}
+  .brief-tier{
+    display:flex; align-items:baseline; gap:9px; padding:9px 0; border-top:1px solid rgba(255,255,255,0.05);
+  }
+  .tier-tag{
+    flex-shrink:0; font-family:'IBM Plex Mono',monospace; font-size:9.5px; text-transform:uppercase;
+    letter-spacing:0.04em; padding:3px 7px; border-radius:3px; font-weight:600;
+  }
+  .tier-tag.top{background:rgba(226,89,107,0.16); color:var(--gap);}
+  .tier-tag.priority{background:rgba(242,201,76,0.16); color:var(--bca);}
+  .tier-tag.full{background:rgba(255,255,255,0.08); color:var(--text-dim);}
+
+  ::-webkit-scrollbar{width:8px;}
+  ::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.12); border-radius:4px;}
+
+  .node-label{font-family:'IBM Plex Mono',monospace; pointer-events:none; user-select:none;}
+  .edge-label{font-family:'IBM Plex Mono',monospace; pointer-events:none; user-select:none; fill:var(--text-faint);}
+
+  .toast{
+    position:fixed; top:70px; left:50%; transform:translateX(-50%);
+    background:var(--panel); border:1px solid var(--border); color:var(--text);
+    padding:10px 18px; border-radius:7px; font-size:12.5px; z-index:60;
+    box-shadow:0 8px 24px rgba(0,0,0,0.4); opacity:0; transition:opacity .25s ease;
+    font-family:'IBM Plex Mono',monospace; max-width:520px;
+  }
+  .toast.show{opacity:1;}
+</style>
+</head>
+<body>
+<div class="bg-grid"></div>
+<div class="app">
+  <header>
+    <div class="brand">
+      <span class="mark">RETROFIT COMPLIANCE</span>
+      <h1><span class="a">IFC4</span> · <span class="b">IFC5</span> · <span class="c">CityGML 3.0</span> <span style="color:var(--text-faint); font-weight:400;">+</span> <span style="color:var(--bca);">BCA requirements</span></h1>
+    </div>
+    <div class="controls">
+      <div class="searchbox">
+        <span style="color:var(--text-faint); font-family:'IBM Plex Mono',monospace; font-size:11px;">/</span>
+        <input id="search" type="text" placeholder="find a class or module…">
+      </div>
+      <div class="toggle active" data-c="ifc4" onclick="toggleCluster('ifc4', this)"><span class="dot"></span>IFC4</div>
+      <div class="toggle active" data-c="ifc5" onclick="toggleCluster('ifc5', this)"><span class="dot"></span>IFC5</div>
+      <div class="toggle active" data-c="gml3" onclick="toggleCluster('gml3', this)"><span class="dot"></span>CityGML 3.0</div>
+      <div class="toggle active" data-c="bca" onclick="toggleCluster('bca', this)"><span class="dot"></span>BCA requirements</div>
+      <div class="toggle brief" onclick="openBrief()">ⓘ BLUEPRINT brief</div>
+      <label class="upload-btn">
+        ⤒ Analyze a model (optional)
+        <input id="fileInput" type="file" accept=".ifc,.ifcxml,.ifcx,.json,.gml,.xml,.citygml">
+      </label>
+    </div>
+  </header>
+
+  <main>
+    <div id="canvas-wrap">
+      <svg id="graph"></svg>
+      <div class="legend">
+        <h4>Reading the graph</h4>
+        <div class="legend-row"><span class="legend-line" style="border-color:var(--ifc4);"></span> structural / hierarchical edge</div>
+        <div class="legend-row"><span class="legend-line dashed" style="border-color:var(--bridge);"></span> documented cross-standard mapping</div>
+        <div class="legend-row"><span class="legend-line dashed" style="border-color:var(--text-faint);"></span> structural analogy (not standardized)</div>
+        <div class="legend-row"><span class="legend-line dotted" style="border-color:var(--gap);"></span> known interoperability gap</div>
+        <div class="legend-row"><span class="legend-line" style="border-color:var(--bca);"></span> BCA requirement, satisfied by</div>
+        <div class="legend-row" style="margin-top:8px;"><span style="width:10px;height:10px;border-radius:2px;background:var(--text-dim);display:inline-block;"></span> class / entity</div>
+        <div class="legend-row"><span style="width:10px;height:10px;border-radius:50%;background:var(--text-dim);display:inline-block;"></span> relationship / association</div>
+        <div class="legend-row"><span style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid var(--text-dim);display:inline-block;"></span> module / component / concept</div>
+        <div class="legend-row"><span style="width:10px;height:10px;background:var(--bca);opacity:0.55;display:inline-block;transform:rotate(45deg);"></span> BCA requirement domain — mapped</div>
+        <div class="legend-row"><span style="width:9px;height:9px;border:1.5px dashed var(--gap);display:inline-block;transform:rotate(45deg);"></span> BCA requirement domain — <b style="color:var(--gap); font-weight:600;">no IFC/CityGML construct cited</b></div>
+      </div>
+      <div id="dropzone-overlay"><div class="dz-box">drop an .ifc / .ifcx / .gml file to analyze it against these models</div></div>
+
+      <div id="brief-overlay" onclick="if(event.target.id==='brief-overlay') closeBrief();">
+        <div class="brief-box">
+          <div class="brief-header">
+            <h3>GeoBIM Crowdsourced Asset Condition Assessment — BLUEPRINT brief</h3>
+            <span class="close-btn" onclick="closeBrief()">✕ close</span>
+          </div>
+          <div class="brief-body">
+            <p><b>Tool.</b> Captures the condition of indoor and outdoor building and infrastructure assets through data crowdsourcing and surveying; combines technical and non-technical metrics; produces integrated maintenance and renovation scenarios.</p>
+            <p><b>Used in.</b> Strategic planning, asset condition assessment, renovation planning. <b>Primary users:</b> building owners, facility managers.</p>
+            <div class="brief-tier">
+              <span class="tier-tag top">Top priority</span> BIM data of the target buildings, as-operated if possible.
+            </div>
+            <div class="brief-tier">
+              <span class="tier-tag priority">Priority</span> Renovation work not yet captured in BIM · asset register · last asset condition assessment (or a comparable example) · indoor environmental/comfort sensor data · energy use data.
+            </div>
+            <div class="brief-tier">
+              <span class="tier-tag full">Full methodology</span> Asset replacement cost · preventative maintenance plan · maintenance cost · maintenance budget.
+            </div>
+            <p style="margin-top:12px;">The brief notes the tool can run an asset condition assessment without cost data — but maintenance prioritization then "lacks economic information."</p>
+            <p><b>Cited source schemas.</b> IFC 4.3.2.0 (IFC4X3_ADD2, official) and IFC5 (under process) · RDF 1.1 and RDF 1.2 (under process) · CityGML 2.0 and CityGML 3.0 (under process) · 3D Tiles.</p>
+            <p style="color:var(--text-faint); font-size:11px; margin-top:14px;">Sourced from the uploaded BLUEPRINT information-requirements brief. The requirement domains below (diamonds, bottom-left of the graph) are transcribed from that document's two requirement tables; unmet ones reflect the brief's current documentation state, not a limit of IFC or CityGML.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="sidebar">
+      <div id="sidebar-content">
+        <div class="side-section">
+          <h3>Inspector</h3>
+          <p class="empty-hint">This is the conceptual model of all three formats — how their classes, relationships, and modules relate. Explore it first to understand what a compliant, well-formed model should contain. When you're ready, <b>Analyze a model (optional)</b> checks an actual IFC-BIM or CityGML file against it, surfacing patterns, coverage, and anything non-standard.</p>
+        </div>
+        <div class="side-section methodology">
+          <b>Scope note.</b> This checks vocabulary and structural usage against the modeled entities/modules here — it is not a full EXPRESS or XSD schema validator, and it does not assess structural, code, or life-safety compliance. It is a fast first pass to flag patterns and outliers in a submitted model, meant to sit ahead of a qualified reviewer's sign-off, not replace it. IFC5/IFCX is still an alpha, evolving format; its parsing is best-effort.
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ============================================================
+   DATA MODEL
+   Nodes: id, cluster (ifc4/ifc5/gml3), kind (class/relationship/module/component/concept/encoding),
+          label, blurb, tokens (uppercase strings matched against uploaded files)
+   Edges: source, target, kind (structural/mapping/analogy/gap), verb (label)
+   ============================================================ */
+
+const nodes = [
+  // ---------------- IFC4 ----------------
+  {id:'ifc4_IfcProject', cluster:'ifc4', kind:'class', label:'IfcProject', tokens:['IFCPROJECT'],
+   blurb:'The single top-level context for a model: units, coordinate reference, and the root of the spatial containment tree. Every IFC4 file has exactly one.'},
+  {id:'ifc4_IfcSite', cluster:'ifc4', kind:'class', label:'IfcSite', tokens:['IFCSITE'],
+   blurb:'A parcel of land the project sits on, carrying geographic coordinates (lat/long/elevation) — IFC\'s thinnest point of contact with GIS.'},
+  {id:'ifc4_IfcBuilding', cluster:'ifc4', kind:'class', label:'IfcBuilding', tokens:['IFCBUILDING'],
+   blurb:'A single building within a site, aggregating storeys. Roughly the unit CityGML\'s bldg:Building targets, though the two models diverge in how strictly they enforce that boundary.'},
+  {id:'ifc4_IfcBuildingStorey', cluster:'ifc4', kind:'class', label:'IfcBuildingStorey', tokens:['IFCBUILDINGSTOREY'],
+   blurb:'A horizontal level of a building, at a given elevation, aggregating spaces and containing physical elements.'},
+  {id:'ifc4_IfcSpace', cluster:'ifc4', kind:'class', label:'IfcSpace', tokens:['IFCSPACE'],
+   blurb:'A bounded region of a building — a room, a void, an area of function. Defined by its enclosing elements via space boundary relationships.'},
+  {id:'ifc4_IfcWall', cluster:'ifc4', kind:'class', label:'IfcWall', tokens:['IFCWALL','IFCWALLSTANDARDCASE'],
+   blurb:'A vertical building element that bounds and divides space, typically appearing thousands of times per model — the most common check on whether a file is real geometry or a stub.'},
+  {id:'ifc4_IfcSlab', cluster:'ifc4', kind:'class', label:'IfcSlab', tokens:['IFCSLAB'],
+   blurb:'A horizontal building element — floor, roof deck, or landing — usually the element that closes a storey vertically.'},
+  {id:'ifc4_IfcColumn', cluster:'ifc4', kind:'class', label:'IfcColumn', tokens:['IFCCOLUMN']},
+  {id:'ifc4_IfcBeam', cluster:'ifc4', kind:'class', label:'IfcBeam', tokens:['IFCBEAM']},
+  {id:'ifc4_IfcDoor', cluster:'ifc4', kind:'class', label:'IfcDoor', tokens:['IFCDOOR']},
+  {id:'ifc4_IfcWindow', cluster:'ifc4', kind:'class', label:'IfcWindow', tokens:['IFCWINDOW']},
+  {id:'ifc4_IfcRoof', cluster:'ifc4', kind:'class', label:'IfcRoof', tokens:['IFCROOF']},
+  {id:'ifc4_IfcStair', cluster:'ifc4', kind:'class', label:'IfcStair', tokens:['IFCSTAIR','IFCSTAIRFLIGHT']},
+  {id:'ifc4_IfcRoot', cluster:'ifc4', kind:'concept', label:'IfcRoot', tokens:[],
+   blurb:'The abstract superclass giving every object a GlobalId, name, and history — never instantiated directly, but everything traceable in IFC inherits from it.'},
+  {id:'ifc4_IfcRelAggregates', cluster:'ifc4', kind:'relationship', label:'IfcRelAggregates', tokens:['IFCRELAGGREGATES'],
+   blurb:'The whole/part relationship that builds the spatial tree: project→site→building→storey→space. IFC models decomposition explicitly as objects, not implicit nesting.'},
+  {id:'ifc4_IfcRelContainedInSpatialStructure', cluster:'ifc4', kind:'relationship', label:'IfcRelContainedInSpatialStructure', tokens:['IFCRELCONTAINEDINSPATIALSTRUCTURE'],
+   blurb:'Places a physical element (a wall, a door) inside a storey or space. Distinct from aggregation — this is "located in", not "part of".'},
+  {id:'ifc4_IfcRelSpaceBoundary', cluster:'ifc4', kind:'relationship', label:'IfcRelSpaceBoundary', tokens:['IFCRELSPACEBOUNDARY'],
+   blurb:'Links an IfcSpace to the elements that physically or virtually bound it. This is the exact concept CityGML 3.0\'s Core module was redesigned around, to close a long-standing interoperability gap.'},
+  {id:'ifc4_IfcRelDefinesByType', cluster:'ifc4', kind:'relationship', label:'IfcRelDefinesByType', tokens:['IFCRELDEFINESBYTYPE'],
+   blurb:'Assigns a reusable type (e.g. a specific door product) to occurrences. IFC5 replaces this pattern with composable type components instead of a relationship object.'},
+  {id:'ifc4_IfcRelDefinesByProperties', cluster:'ifc4', kind:'relationship', label:'IfcRelDefinesByProperties', tokens:['IFCRELDEFINESBYPROPERTIES']},
+  {id:'ifc4_IfcTypeObject', cluster:'ifc4', kind:'concept', label:'IfcTypeObject', tokens:['IFCTYPEOBJECT','IFCWALLTYPE','IFCDOORTYPE','IFCWINDOWTYPE'],
+   blurb:'A catalog-style definition (a product type) shared by many occurrences, including enumerated PredefinedType values — the exact mechanism IFC5 is moving away from in favor of open bSDD classification.'},
+  {id:'ifc4_IfcPropertySet', cluster:'ifc4', kind:'concept', label:'IfcPropertySet', tokens:['IFCPROPERTYSET'],
+   blurb:'A named bag of key/value properties attached to an object — IFC\'s main extensibility mechanism short of a full schema change.'},
+  {id:'ifc4_IfcMaterial', cluster:'ifc4', kind:'concept', label:'IfcMaterial', tokens:['IFCMATERIAL','IFCMATERIALLAYERSET','IFCMATERIALLAYERSETUSAGE']},
+  {id:'ifc4_IfcShapeRepresentation', cluster:'ifc4', kind:'concept', label:'IfcShapeRepresentation', tokens:['IFCSHAPEREPRESENTATION','IFCPRODUCTDEFINITIONSHAPE']},
+  {id:'ifc4_IfcGeometricRepresentationItem', cluster:'ifc4', kind:'concept', label:'IfcGeometricRepresentationItem', tokens:['IFCEXTRUDEDAREASOLID','IFCFACETEDBREP','IFCPOLYLINE','IFCCARTESIANPOINT'],
+   blurb:'The abstract root of IFC\'s geometry kernel: solids, breps, curves, points — everything that actually draws a shape.'},
+
+  // ---------------- IFC4 additions: cited in the BLUEPRINT BCA information-requirements brief ----------------
+  {id:'ifc4_IfcCostItem', cluster:'ifc4', kind:'class', label:'IfcCostItem', tokens:['IFCCOSTITEM'],
+   blurb:'A single costed line — a component, a task, a contingency — that a schedule aggregates. The BLUEPRINT brief cites this for asset replacement value and renovation cost estimation.'},
+  {id:'ifc4_IfcCostValue', cluster:'ifc4', kind:'concept', label:'IfcCostValue', tokens:['IFCCOSTVALUE'],
+   blurb:'The actual monetary figure attached to a cost item, tagged by category (e.g. original value vs. current replacement cost) — the two figures the BCA brief needs to prioritize a maintenance budget.'},
+  {id:'ifc4_IfcCostSchedule', cluster:'ifc4', kind:'class', label:'IfcCostSchedule', tokens:['IFCCOSTSCHEDULE'],
+   blurb:'Groups cost items into a named schedule — a budget, an estimate, a cost plan. Rarely populated in as-built models handed to a facilities team, which is exactly the gap the brief flags under "needed to implement the full methodology."'},
+  {id:'ifc4_IfcResourceFamily', cluster:'ifc4', kind:'concept', label:'IfcResource family', tokens:['IFCCONSTRUCTIONRESOURCETYPE','IFCTYPERESOURCE','IFCCREWRESOURCETYPE','IFCLABORRESOURCETYPE'],
+   blurb:'IfcResource / IfcTypeResource / IfcConstructionResourceType and their BaseCosts and IfcResourceTime attributes — the labor, plant and material resourcing behind a maintenance or renovation cost plan. Grouped here as one node; the brief names all three separately.'},
+  {id:'ifc4_IfcSensor', cluster:'ifc4', kind:'class', label:'IfcSensor', tokens:['IFCSENSOR'],
+   blurb:'A physical device instance measuring something — CO₂, temperature, humidity, heat — the entry point for the indoor-comfort and environmental sensor data the BLUEPRINT tool layers onto BIM.'},
+  {id:'ifc4_IfcSensorType', cluster:'ifc4', kind:'concept', label:'IfcSensorType', tokens:['IFCSENSORTYPE'],
+   blurb:'Shares common product data across sensor occurrences and carries the PredefinedType enumeration — CO2SENSOR, HEATSENSOR, HUMIDITYSENSOR, TEMPERATURESENSOR and about thirty others are real, standardized values, not free text, so a well-formed model should use them rather than a Pset workaround.'},
+  {id:'ifc4_IfcSpaceHeater', cluster:'ifc4', kind:'class', label:'IfcSpaceHeater', tokens:['IFCSPACEHEATER'],
+   blurb:'A specific piece of building-services equipment the brief names directly under both "relationship" and "decision-making" — condition and performance of in-space heating equipment feeds straight into renovation scenario planning.'},
+  {id:'ifc4_IfcSpaceType', cluster:'ifc4', kind:'concept', label:'IfcSpaceType', tokens:['IFCSPACETYPE'],
+   blurb:'The reusable type definition behind an IfcSpace occurrence (office, plant room, corridor) — lets a condition-assessment tool group like-for-like spaces instead of treating every room as unique.'},
+  {id:'ifc4_IfcMaterialDefinitionFamily', cluster:'ifc4', kind:'concept', label:'Material definition family', tokens:['IFCMATERIALPROFILE','IFCMATERIALLIST','IFCMATERIALDEFINITIONREPRESENTATION'],
+   blurb:'IfcMaterialDefinition / IfcMaterialProperties / IfcMaterialProfile / IfcMaterialList / IfcMaterialUsageDefinition, grouped here — the fuller material family the brief cites beyond the basic IfcMaterial node, relevant where condition assessment needs to know exactly what an element is made of (deterioration behaves very differently by material).'},
+  {id:'ifc4_Georeferencing', cluster:'ifc4', kind:'concept', label:'Georeferencing (MapConversion / CRS)', tokens:['IFCMAPCONVERSION','IFCCOORDINATEREFERENCESYSTEM','IFCPROJECTEDCRS','IFCCOORDINATEOPERATION'],
+   blurb:'IfcMapConversion, IfcCoordinateOperation and IfcCoordinateReferenceSystem anchor a model\'s local coordinates to a real-world CRS. This is IFC\'s literal handshake point with GIS and CityGML — without it, a BIM model and a site/CityGML model can\'t be overlaid with any confidence.'},
+  {id:'ifc4_IfcGeometricRepresentationContext', cluster:'ifc4', kind:'concept', label:'IfcGeometricRepresentationContext', tokens:['IFCGEOMETRICREPRESENTATIONCONTEXT'],
+   blurb:'Defines the coordinate space, precision and true-north direction that all of a model\'s geometry is expressed in — part of the "context data" the brief requires before any spatial reasoning (siting, orientation, solar exposure) is possible.'},
+  {id:'ifc4_IfcDerivedMeasureFamily', cluster:'ifc4', kind:'concept', label:'Energy & derived measures', tokens:['IFCENERGYMEASURE','IFCDERIVEDMEASUREVALUE'],
+   blurb:'IfcDerivedMeasureValue and its typed measure IfcEnergyMeasure carry quantified physical values with units attached — how energy-use data (one of the brief\'s "priority" requirements) is actually represented, as opposed to a bare unitless number in a spreadsheet.'},
+
+  // ---------------- IFC5 ----------------
+  {id:'ifc5_IfcxFile', cluster:'ifc5', kind:'encoding', label:'.ifcx container', tokens:[],
+   blurb:'IFC5 abandons the single monolithic STEP file. An .ifcx document is JSON, and a "model" can be assembled from several composable layers rather than one file — closer to how USD stages work.'},
+  {id:'ifc5_IfcxLayer', cluster:'ifc5', kind:'concept', label:'Composable layer', tokens:[],
+   blurb:'A layer can override or extend another without editing it — the same non-destructive layering pattern USD uses for film production scenes, repurposed for building data.'},
+  {id:'ifc5_IfcxEntity', cluster:'ifc5', kind:'class', label:'Entity (ECS)', tokens:[],
+   blurb:'IFC5 uses an Entity–Component–System pattern: an "entity" (a wall, say) is not a fixed class but whatever bundle of components is attached to it.'},
+  {id:'ifc5_ClassComponent', cluster:'ifc5', kind:'component', label:'Class component', tokens:[],
+   blurb:'Declares what kind of thing an entity is — but by reference to an external classification (typically bSDD), not a closed enumeration baked into the schema.'},
+  {id:'ifc5_GeometryComponent', cluster:'ifc5', kind:'component', label:'Geometry component', tokens:[],
+   blurb:'Holds an entity\'s shape data, decoupled from its semantics — you can swap geometry (design-intent vs. as-scanned point cloud) without touching identity or properties.'},
+  {id:'ifc5_MaterialComponent', cluster:'ifc5', kind:'component', label:'Material component', tokens:[]},
+  {id:'ifc5_AttributesComponent', cluster:'ifc5', kind:'component', label:'Attributes component', tokens:[],
+   blurb:'Free-form and typed attributes, designed to be updatable at runtime rather than fixed at authoring time — a deliberate opening toward live/sensor-fed data.'},
+  {id:'ifc5_RelationshipComponent', cluster:'ifc5', kind:'component', label:'Relationship component', tokens:[],
+   blurb:'Parent/child and reference relationships expressed as components on an entity, not as separate first-class relationship objects like IfcRelAggregates.'},
+  {id:'ifc5_SchemaDefinition', cluster:'ifc5', kind:'concept', label:'Schema (TypeSpec)', tokens:[],
+   blurb:'Component and class shapes are defined with Microsoft\'s TypeSpec rather than EXPRESS — chosen for tooling and JSON-schema generation, at the cost of five decades of EXPRESS-based IFC tooling.'},
+  {id:'ifc5_bSDDClassification', cluster:'ifc5', kind:'concept', label:'bSDD classification', tokens:[],
+   blurb:'buildingSMART Data Dictionary — an external, federated term registry. IFC5 leans on it instead of hard-coding PredefinedType enumerations, trading schema stability for openness.'},
+  {id:'ifc5_Viewer', cluster:'ifc5', kind:'concept', label:'Reference viewer', tokens:[],
+   blurb:'A browser-based viewer ships alongside the schema work itself, reflecting that IFC5 is being developed file-format-first and tool-first, in the open, rather than spec-first.'},
+  {id:'ifc5_BuildingDomain', cluster:'ifc5', kind:'module', label:'Building examples', tokens:[]},
+  {id:'ifc5_InfraDomain', cluster:'ifc5', kind:'module', label:'Infrastructure examples', tokens:[]},
+  {id:'ifc5_GeotechDomain', cluster:'ifc5', kind:'module', label:'Geotechnical examples', tokens:[],
+   blurb:'IFC5\'s alpha examples already span building, infrastructure and geotechnical domains — a direct overlap with terrain/subsurface territory CityGML\'s Relief module also covers, from the opposite direction.'},
+
+  // ---------------- CityGML 3.0 ----------------
+  {id:'gml3_CityModel', cluster:'gml3', kind:'concept', label:'CityModel', tokens:[],
+   blurb:'The feature collection that gathers a dataset\'s city objects — CityGML\'s rough analog to IfcProject, though it carries far less mandatory context.'},
+  {id:'gml3_AbstractCityObject', cluster:'gml3', kind:'concept', label:'AbstractCityObject', tokens:[],
+   blurb:'The common superclass every thematic feature inherits from — buildings, bridges, vegetation, furniture — carrying identity, external references, and generic attributes.'},
+  {id:'gml3_Space', cluster:'gml3', kind:'class', label:'Space', tokens:[],
+   blurb:'New in 3.0: a generalized concept of a bounded volume, used for both interior rooms and exterior spaces, at any LOD. Deliberately designed to be reasoned about the way IFC reasons about IfcSpace.'},
+  {id:'gml3_SpaceBoundary', cluster:'gml3', kind:'relationship', label:'SpaceBoundary', tokens:[],
+   blurb:'CityGML 3.0\'s core was explicitly rebuilt around Space and SpaceBoundary as twin concepts, stated by OGC as a move to unify representation and improve interoperability with BIM/IFC — the clearest documented handshake between these standards.'},
+  {id:'gml3_Building', cluster:'gml3', kind:'module', label:'bldg:Building', tokens:['BLDG'],
+   blurb:'The Building thematic module — form, function, and interior decomposition of built structures.'},
+  {id:'gml3_BuildingRoom', cluster:'gml3', kind:'class', label:'BuildingRoom', tokens:[]},
+  {id:'gml3_Storey', cluster:'gml3', kind:'class', label:'Storey', tokens:[],
+   blurb:'A new first-class concept in 3.0, letting a floor be modeled once and referenced by the rooms and units that occupy it — previously implicit in earlier CityGML versions.'},
+  {id:'gml3_BuildingUnit', cluster:'gml3', kind:'class', label:'BuildingUnit', tokens:[],
+   blurb:'An ownership/occupancy unit (an apartment, a tenancy) — a real-estate concept IFC has no clean equivalent for, since IFC models physical decomposition, not legal or occupancy boundaries.'},
+  {id:'gml3_Bridge', cluster:'gml3', kind:'module', label:'brid:Bridge', tokens:['BRID']},
+  {id:'gml3_Tunnel', cluster:'gml3', kind:'module', label:'tun:Tunnel', tokens:['TUN']},
+  {id:'gml3_Construction', cluster:'gml3', kind:'concept', label:'Construction (abstract)', tokens:['CON'],
+   blurb:'A new shared abstract base for Building, Bridge and Tunnel, factoring out common construction attributes — CityGML\'s answer to IFC\'s IfcElement hierarchy, arrived at independently.'},
+  {id:'gml3_CityFurniture', cluster:'gml3', kind:'module', label:'frn:CityFurniture', tokens:['FRN']},
+  {id:'gml3_CityObjectGroup', cluster:'gml3', kind:'module', label:'grp:CityObjectGroup', tokens:['GRP']},
+  {id:'gml3_LandUse', cluster:'gml3', kind:'module', label:'luse:LandUse', tokens:['LUSE'],
+   blurb:'Zoning and land-use classification — territory with no formal IFC counterpart; IfcSite carries a footprint and coordinates but no land-use semantics.'},
+  {id:'gml3_Relief', cluster:'gml3', kind:'module', label:'dem:Relief', tokens:['DEM'],
+   blurb:'Terrain and elevation modeling (digital elevation models, TINs, break-lines) — ground truth that most IFC models simply omit or represent as a crude reference plane.'},
+  {id:'gml3_TrafficSpace', cluster:'gml3', kind:'class', label:'tran:TrafficSpace', tokens:['TRAN'],
+   blurb:'Reworked in 3.0 to support multi-modal, lane-level granularity — road, rail, water and pedestrian space unified under one model, aimed squarely at autonomous-driving and navigation use cases.'},
+  {id:'gml3_AuxTrafficSpace', cluster:'gml3', kind:'class', label:'AuxiliaryTrafficSpace', tokens:[]},
+  {id:'gml3_Vegetation', cluster:'gml3', kind:'module', label:'veg:Vegetation', tokens:['VEG']},
+  {id:'gml3_WaterBody', cluster:'gml3', kind:'module', label:'wtr:WaterBody', tokens:['WTR']},
+  {id:'gml3_Appearance', cluster:'gml3', kind:'module', label:'app:Appearance', tokens:['APP'],
+   blurb:'Textures and materials, kept as a horizontal module usable by any thematic class — separated the way IFC keeps IfcMaterial independent of geometry.'},
+  {id:'gml3_PointCloud', cluster:'gml3', kind:'module', label:'pcl:PointCloud', tokens:['PCL'],
+   blurb:'New in 3.0: lets a city object be represented, in whole or part, by raw point-cloud data from scanning — with explicit links from points back to the object they belong to.'},
+  {id:'gml3_Dynamizer', cluster:'gml3', kind:'module', label:'dyn:Dynamizer', tokens:['DYN'],
+   blurb:'Binds time-varying, sensor- or simulation-sourced values onto otherwise-static properties — CityGML\'s move toward 4D digital twins.'},
+  {id:'gml3_ADE', cluster:'gml3', kind:'concept', label:'Application Domain Extension', tokens:[],
+   blurb:'A Model-Driven-Architecture mechanism for extending the schema formally, without forking it — CityGML\'s counterpart to how bSDD lets IFC5 extend classification without a schema release.'},
+
+  // ---------------- BCA: information requirements, from the BLUEPRINT brief (GeoBIM / UCL asset-condition tool) ----------------
+  // "unmet: true" means the source brief names this as a required domain but cites no IFC/CityGML
+  // construct for it — that is a documentation gap in the brief, not a limit of the standards.
+  {id:'bca_Identifiers', cluster:'bca', kind:'requirement', label:'Identifiers / ID', tier:'top',
+   blurb:'Building ID, Room ID, Floor ID — the join keys that let every other requirement domain be pinned to a specific asset. Marked "top priority" in the brief: without stable IDs, condition data can\'t be tracked over time.'},
+  {id:'bca_AssetConditions', cluster:'bca', kind:'requirement', label:'Asset conditions', unmet:true,
+   blurb:'The core output of a condition assessment — defect records, condition ratings, degradation state — yet the brief cites no IFC class for it. In practice this is usually carried in a custom IfcPropertySet, but nothing in the current brief specifies which one, so two BCA datasets could structure this incompatibly.'},
+  {id:'bca_IndoorPerformance', cluster:'bca', kind:'requirement', label:'Indoor performance', unmet:true,
+   blurb:'Thermal, acoustic, air-quality or lighting performance of interior spaces — required by the tool\'s methodology, but the brief leaves the IFC mapping blank. Sensor data (see Sensors) is the raw input; this is the derived judgment on top of it, which has nowhere defined to live yet.'},
+  {id:'bca_OutdoorPerformance', cluster:'bca', kind:'requirement', label:'Outdoor performance', unmet:true,
+   blurb:'The building envelope and immediate site performance from outside — weathering, drainage, facade condition. No IFC or CityGML construct is cited; this sits closer to CityGML\'s outdoor thematic modules than to IFC\'s interior-heavy scope, but no formal crosswalk exists here either.'},
+  {id:'bca_AssetPerformance', cluster:'bca', kind:'requirement', label:'Asset performance', unmet:true,
+   blurb:'How well an individual asset (a plant unit, a heater, a facade panel) is actually performing against its design intent, as opposed to its physical condition — an unmapped domain in the brief, distinct from both "Asset conditions" and "Cost."'},
+  {id:'bca_Cost', cluster:'bca', kind:'requirement', label:'Cost', tier:'full',
+   blurb:'Marked "needed to implement the full methodology" — without it, the brief says maintenance prioritization can still run but "will lack economic information." The best-mapped financial domain in the brief.'},
+  {id:'bca_ContextData', cluster:'bca', kind:'requirement', label:'Context data',
+   blurb:'The spatial containment tree plus georeferencing — where in the building, and where in the world. Foundational for a multi-building portfolio tool that needs to place One Pool Street and Marshgate on a shared map, not just model each in isolation.'},
+  {id:'bca_Semantics', cluster:'bca', kind:'requirement', label:'Semantics',
+   blurb:'The brief describes this generically as "Entity – Attributes" — the basic name/value pattern any object in the model carries, rather than a specific class. It\'s the substrate the knowledge-graph side of the tool is built on.'},
+  {id:'bca_Relationship', cluster:'bca', kind:'requirement', label:'Relationship',
+   blurb:'How spaces relate to what bounds and heats them. Note: the brief lists an identical class set under "Decision-making" below — likely shared boilerplate in the source document rather than two genuinely distinct integration targets. Worth confirming with BLUEPRINT\'s data owner before treating them as separate.'},
+  {id:'bca_Materials', cluster:'bca', kind:'requirement', label:'Materials',
+   blurb:'What an asset is physically made of — deterioration mechanisms, expected service life, and appropriate remediation all depend on this before condition data means anything.'},
+  {id:'bca_BuildingComponents', cluster:'bca', kind:'requirement', label:'Building components', unmet:true,
+   blurb:'The physical elements being assessed — walls, doors, slabs and the like are extensively modeled elsewhere in this graph (see the IFC4 cluster), and plainly exist as candidates. The brief simply hasn\'t pinned down which specific classes or properties this requirement draws on. That\'s a gap in the specification, not in IFC\'s expressive power — worth closing before this domain is treated as "satisfied" by default.'},
+  {id:'bca_DecisionMaking', cluster:'bca', kind:'requirement', label:'Decision-making',
+   blurb:'Lists the same IFC classes as "Relationship" verbatim in the source brief. Flagged here rather than silently deduplicated, since collapsing it could hide a real intended distinction the brief\'s authors just didn\'t spell out.'},
+  {id:'bca_BuiltEnvironment', cluster:'bca', kind:'requirement', label:'Built environment', unmet:true,
+   blurb:'The broader urban/site context an asset sits in — no IFC class cited, and CityGML would be the more natural home for this given its outdoor and terrain modules, but the brief doesn\'t make that link explicit either.'},
+  {id:'bca_Sensors', cluster:'bca', kind:'requirement', label:'Sensors', tier:'priority',
+   blurb:'"Indoor environmental / comfort sensor data" — marked "priority" in the brief, with a note that UCL is actively developing this. The specific PredefinedType values cited (CO2 sensor, heat sensor, humidity sensor) are real, standardized IFC4 enumeration values, not placeholders.'},
+  {id:'bca_Energy', cluster:'bca', kind:'requirement', label:'Energy', tier:'priority',
+   blurb:'"Energy use data" — marked "priority." Represented as a typed, unit-bearing measure rather than a bare number, which matters if this tool is meant to compare energy figures across buildings on different source systems.'},
+  {id:'bca_IndoorComfort', cluster:'bca', kind:'requirement', label:'Indoor comfort', unmet:true,
+   blurb:'Distinct from raw sensor readings — this is the judgment of whether conditions are actually comfortable for occupants. No IFC mapping is cited; it would presumably be derived from Sensors data plus a comfort model, but that derivation isn\'t specified.'},
+  {id:'bca_OutdoorComfort', cluster:'bca', kind:'requirement', label:'Outdoor comfort / UHI', unmet:true,
+   blurb:'Urban Heat Island and outdoor comfort — the brief itself notes this comes from "open data / other researchers," not from BIM at all. Listed here for completeness, but it\'s honestly outside what either IFC or CityGML, as surveyed in this graph, are built to carry.'},
+];
+
+const edges = [
+  // IFC4 structural
+  {s:'ifc4_IfcProject', t:'ifc4_IfcSite', k:'structural', v:'aggregates'},
+  {s:'ifc4_IfcSite', t:'ifc4_IfcBuilding', k:'structural', v:'aggregates'},
+  {s:'ifc4_IfcBuilding', t:'ifc4_IfcBuildingStorey', k:'structural', v:'aggregates'},
+  {s:'ifc4_IfcBuildingStorey', t:'ifc4_IfcSpace', k:'structural', v:'aggregates'},
+  {s:'ifc4_IfcBuildingStorey', t:'ifc4_IfcWall', k:'structural', v:'contains'},
+  {s:'ifc4_IfcBuildingStorey', t:'ifc4_IfcSlab', k:'structural', v:'contains'},
+  {s:'ifc4_IfcBuildingStorey', t:'ifc4_IfcColumn', k:'structural', v:'contains'},
+  {s:'ifc4_IfcBuildingStorey', t:'ifc4_IfcBeam', k:'structural', v:'contains'},
+  {s:'ifc4_IfcBuildingStorey', t:'ifc4_IfcStair', k:'structural', v:'contains'},
+  {s:'ifc4_IfcBuilding', t:'ifc4_IfcRoof', k:'structural', v:'contains'},
+  {s:'ifc4_IfcWall', t:'ifc4_IfcDoor', k:'structural', v:'hosts'},
+  {s:'ifc4_IfcWall', t:'ifc4_IfcWindow', k:'structural', v:'hosts'},
+  {s:'ifc4_IfcSpace', t:'ifc4_IfcRelSpaceBoundary', k:'structural', v:'bounded via'},
+  {s:'ifc4_IfcRelSpaceBoundary', t:'ifc4_IfcWall', k:'structural', v:'references'},
+  {s:'ifc4_IfcWall', t:'ifc4_IfcRelDefinesByType', k:'structural', v:'typed via'},
+  {s:'ifc4_IfcRelDefinesByType', t:'ifc4_IfcTypeObject', k:'structural', v:'to'},
+  {s:'ifc4_IfcWall', t:'ifc4_IfcRelDefinesByProperties', k:'structural', v:'described via'},
+  {s:'ifc4_IfcRelDefinesByProperties', t:'ifc4_IfcPropertySet', k:'structural', v:'to'},
+  {s:'ifc4_IfcWall', t:'ifc4_IfcMaterial', k:'structural', v:'made of'},
+  {s:'ifc4_IfcWall', t:'ifc4_IfcShapeRepresentation', k:'structural', v:'represented by'},
+  {s:'ifc4_IfcShapeRepresentation', t:'ifc4_IfcGeometricRepresentationItem', k:'structural', v:'composed of'},
+  {s:'ifc4_IfcRoot', t:'ifc4_IfcProject', k:'structural', v:'superclass of'},
+  {s:'ifc4_IfcRoot', t:'ifc4_IfcRelAggregates', k:'structural', v:'superclass of'},
+  {s:'ifc4_IfcProject', t:'ifc4_IfcRelAggregates', k:'structural', v:'via'},
+  {s:'ifc4_IfcSite', t:'ifc4_IfcRelAggregates', k:'structural', v:'via', hide:true},
+
+  // IFC5 structural
+  {s:'ifc5_IfcxFile', t:'ifc5_IfcxLayer', k:'structural', v:'composed of'},
+  {s:'ifc5_IfcxFile', t:'ifc5_IfcxEntity', k:'structural', v:'instantiates'},
+  {s:'ifc5_IfcxEntity', t:'ifc5_ClassComponent', k:'structural', v:'has'},
+  {s:'ifc5_IfcxEntity', t:'ifc5_GeometryComponent', k:'structural', v:'has'},
+  {s:'ifc5_IfcxEntity', t:'ifc5_MaterialComponent', k:'structural', v:'has'},
+  {s:'ifc5_IfcxEntity', t:'ifc5_AttributesComponent', k:'structural', v:'has'},
+  {s:'ifc5_IfcxEntity', t:'ifc5_RelationshipComponent', k:'structural', v:'has'},
+  {s:'ifc5_ClassComponent', t:'ifc5_bSDDClassification', k:'structural', v:'classified via'},
+  {s:'ifc5_SchemaDefinition', t:'ifc5_ClassComponent', k:'structural', v:'defines shape of'},
+  {s:'ifc5_SchemaDefinition', t:'ifc5_GeometryComponent', k:'structural', v:'defines shape of', hide:true},
+  {s:'ifc5_Viewer', t:'ifc5_IfcxFile', k:'structural', v:'renders'},
+  {s:'ifc5_BuildingDomain', t:'ifc5_IfcxEntity', k:'structural', v:'demonstrates'},
+  {s:'ifc5_InfraDomain', t:'ifc5_IfcxEntity', k:'structural', v:'demonstrates'},
+  {s:'ifc5_GeotechDomain', t:'ifc5_IfcxEntity', k:'structural', v:'demonstrates'},
+
+  // CityGML3 structural
+  {s:'gml3_CityModel', t:'gml3_AbstractCityObject', k:'structural', v:'contains'},
+  {s:'gml3_AbstractCityObject', t:'gml3_Construction', k:'structural', v:'is-a'},
+  {s:'gml3_Construction', t:'gml3_Building', k:'structural', v:'is-a'},
+  {s:'gml3_Construction', t:'gml3_Bridge', k:'structural', v:'is-a'},
+  {s:'gml3_Construction', t:'gml3_Tunnel', k:'structural', v:'is-a'},
+  {s:'gml3_AbstractCityObject', t:'gml3_CityFurniture', k:'structural', v:'is-a'},
+  {s:'gml3_AbstractCityObject', t:'gml3_LandUse', k:'structural', v:'is-a'},
+  {s:'gml3_AbstractCityObject', t:'gml3_Relief', k:'structural', v:'is-a'},
+  {s:'gml3_AbstractCityObject', t:'gml3_Vegetation', k:'structural', v:'is-a'},
+  {s:'gml3_AbstractCityObject', t:'gml3_WaterBody', k:'structural', v:'is-a'},
+  {s:'gml3_AbstractCityObject', t:'gml3_TrafficSpace', k:'structural', v:'is-a'},
+  {s:'gml3_TrafficSpace', t:'gml3_AuxTrafficSpace', k:'structural', v:'relates to'},
+  {s:'gml3_Building', t:'gml3_BuildingRoom', k:'structural', v:'decomposed into'},
+  {s:'gml3_BuildingRoom', t:'gml3_Space', k:'structural', v:'is-a'},
+  {s:'gml3_Building', t:'gml3_Storey', k:'structural', v:'organized by'},
+  {s:'gml3_Storey', t:'gml3_BuildingUnit', k:'structural', v:'groups'},
+  {s:'gml3_Space', t:'gml3_SpaceBoundary', k:'structural', v:'bounded by'},
+  {s:'gml3_AbstractCityObject', t:'gml3_CityObjectGroup', k:'structural', v:'grouped via'},
+  {s:'gml3_AbstractCityObject', t:'gml3_Appearance', k:'structural', v:'styled via'},
+  {s:'gml3_AbstractCityObject', t:'gml3_PointCloud', k:'structural', v:'measured via'},
+  {s:'gml3_AbstractCityObject', t:'gml3_Dynamizer', k:'structural', v:'animated via'},
+  {s:'gml3_AbstractCityObject', t:'gml3_ADE', k:'structural', v:'extended via'},
+
+  // Cross-standard: documented mappings
+  {s:'gml3_SpaceBoundary', t:'ifc4_IfcRelSpaceBoundary', k:'mapping', v:'redesigned to align with'},
+  {s:'gml3_Space', t:'ifc4_IfcSpace', k:'mapping', v:'maps to'},
+  {s:'gml3_Building', t:'ifc4_IfcBuilding', k:'mapping', v:'maps to'},
+  {s:'gml3_Storey', t:'ifc4_IfcBuildingStorey', k:'mapping', v:'maps to'},
+
+  // Cross-standard: structural analogies (real, but not formally standardized)
+  {s:'gml3_Construction', t:'ifc4_IfcRoot', k:'analogy', v:'parallel abstraction to'},
+  {s:'gml3_ADE', t:'ifc5_SchemaDefinition', k:'analogy', v:'parallel extension model to'},
+  {s:'ifc4_IfcTypeObject', t:'ifc5_bSDDClassification', k:'analogy', v:'superseded in spirit by'},
+  {s:'ifc4_IfcRelAggregates', t:'ifc5_RelationshipComponent', k:'analogy', v:'superseded in spirit by'},
+  {s:'gml3_PointCloud', t:'ifc5_GeometryComponent', k:'analogy', v:'convergent with'},
+  {s:'gml3_Dynamizer', t:'ifc5_AttributesComponent', k:'analogy', v:'convergent with'},
+  {s:'ifc5_IfcxFile', t:'gml3_CityModel', k:'analogy', v:'shares "model ≠ file" philosophy with'},
+  {s:'gml3_Relief', t:'ifc5_GeotechDomain', k:'analogy', v:'overlapping territory with'},
+  {s:'ifc4_IfcPropertySet', t:'ifc5_bSDDClassification', k:'analogy', v:'extensibility role echoed by'},
+
+  // Cross-standard: known gaps
+  {s:'ifc4_IfcSite', t:'gml3_LandUse', k:'gap', v:'no standardized crosswalk with'},
+  {s:'gml3_BuildingUnit', t:'ifc4_IfcSpace', k:'gap', v:'only loosely corresponds to'},
+  {s:'gml3_TrafficSpace', t:'ifc4_IfcElement_placeholder', k:'gap', v:'', hide:true},
+  {s:'ifc4_Georeferencing', t:'gml3_CityModel', k:'analogy', v:'both anchor local geometry to a real-world CRS, via'},
+
+  // ---------------- BCA requirement satisfaction: "this domain, per the BLUEPRINT brief, is served by..." ----------------
+  // Domains marked unmet:true on the node deliberately have no edges here — that absence *is* the finding.
+  {s:'bca_Identifiers', t:'ifc4_IfcBuilding', k:'requirement', v:'satisfied by'},
+  {s:'bca_Identifiers', t:'ifc4_IfcBuildingStorey', k:'requirement', v:'satisfied by'},
+  {s:'bca_Identifiers', t:'ifc4_IfcSpace', k:'requirement', v:'satisfied by'},
+
+  {s:'bca_Cost', t:'ifc4_IfcCostItem', k:'requirement', v:'satisfied by'},
+  {s:'bca_Cost', t:'ifc4_IfcCostValue', k:'requirement', v:'satisfied by'},
+  {s:'bca_Cost', t:'ifc4_IfcCostSchedule', k:'requirement', v:'satisfied by'},
+  {s:'bca_Cost', t:'ifc4_IfcResourceFamily', k:'requirement', v:'satisfied by'},
+
+  {s:'bca_ContextData', t:'ifc4_IfcProject', k:'requirement', v:'satisfied by'},
+  {s:'bca_ContextData', t:'ifc4_IfcSite', k:'requirement', v:'satisfied by'},
+  {s:'bca_ContextData', t:'ifc4_IfcBuilding', k:'requirement', v:'satisfied by'},
+  {s:'bca_ContextData', t:'ifc4_Georeferencing', k:'requirement', v:'satisfied by'},
+  {s:'bca_ContextData', t:'ifc4_IfcGeometricRepresentationContext', k:'requirement', v:'satisfied by'},
+
+  {s:'bca_Semantics', t:'ifc4_IfcRoot', k:'requirement', v:'satisfied by'},
+
+  {s:'bca_Relationship', t:'ifc4_IfcSpace', k:'requirement', v:'satisfied by'},
+  {s:'bca_Relationship', t:'ifc4_IfcSpaceType', k:'requirement', v:'satisfied by'},
+  {s:'bca_Relationship', t:'ifc4_IfcRelSpaceBoundary', k:'requirement', v:'satisfied by'},
+  {s:'bca_Relationship', t:'ifc4_IfcSpaceHeater', k:'requirement', v:'satisfied by'},
+
+  {s:'bca_Materials', t:'ifc4_IfcMaterial', k:'requirement', v:'satisfied by'},
+  {s:'bca_Materials', t:'ifc4_IfcMaterialDefinitionFamily', k:'requirement', v:'satisfied by'},
+
+  {s:'bca_DecisionMaking', t:'ifc4_IfcSpace', k:'requirement', v:'satisfied by', hide:true},
+  {s:'bca_DecisionMaking', t:'ifc4_IfcSpaceType', k:'requirement', v:'satisfied by', hide:true},
+  {s:'bca_DecisionMaking', t:'ifc4_IfcRelSpaceBoundary', k:'requirement', v:'satisfied by', hide:true},
+  {s:'bca_DecisionMaking', t:'ifc4_IfcSpaceHeater', k:'requirement', v:'satisfied by', hide:true},
+
+  {s:'bca_Sensors', t:'ifc4_IfcSensor', k:'requirement', v:'satisfied by'},
+  {s:'bca_Sensors', t:'ifc4_IfcSensorType', k:'requirement', v:'satisfied by'},
+  {s:'bca_Sensors', t:'gml3_Dynamizer', k:'analogy', v:'time-varying counterpart in'},
+  {s:'bca_Sensors', t:'ifc5_AttributesComponent', k:'analogy', v:'forward-looking fit in'},
+
+  {s:'bca_Energy', t:'ifc4_IfcDerivedMeasureFamily', k:'requirement', v:'satisfied by'},
+];
+// drop the placeholder self-reference edge (kept above only to document the gap in comments during authoring)
+const edgeList = edges.filter(e => e.t !== 'ifc4_IfcElement_placeholder' && !e.hide);
+
+const CLUSTER_COLOR = {ifc4:'var(--ifc4)', ifc5:'var(--ifc5)', gml3:'var(--gml3)', bca:'var(--bca)'};
+const CLUSTER_HEX = {ifc4:'#57a9e8', ifc5:'#e0a23d', gml3:'#4bd0a0', bca:'#f2c94c'};
+const EDGE_COLOR = {structural:null /* per-cluster */, mapping:'#c98bff', analogy:'#5f6b80', gap:'#e2596b', requirement:'#f2c94c'};
+
+const nodeById = Object.fromEntries(nodes.map(n => [n.id, n]));
+
+// bcaId -> [target node ids satisfying that requirement domain], per the BLUEPRINT brief.
+// Built from ALL requirement edges (including hide:true ones) since hiding is a rendering
+// choice only — the underlying coverage fact still holds for file analysis below.
+const bcaRequirementMap = {};
+edges.filter(e => e.k === 'requirement').forEach(e => {
+  (bcaRequirementMap[e.s] = bcaRequirementMap[e.s] || []).push(e.t);
+});
+const bcaDomains = nodes.filter(n => n.cluster === 'bca');
+
+/* ============================================================
+   FORCE-DIRECTED RENDER
+   ============================================================ */
+const svg = d3.select('#graph');
+const gRoot = svg.append('g');
+const gEdges = gRoot.append('g').attr('class','edges');
+const gNodes = gRoot.append('g').attr('class','nodes');
+
+let width = 0, height = 0;
+function measure(){
+  const rect = document.getElementById('canvas-wrap').getBoundingClientRect();
+  width = rect.width; height = rect.height;
+  svg.attr('viewBox', [0,0,width,height]);
+}
+measure();
+
+const clusterCenter = {
+  ifc4: () => ({x: width*0.20, y: height*0.24}),
+  ifc5: () => ({x: width*0.80, y: height*0.24}),
+  gml3: () => ({x: width*0.80, y: height*0.80}),
+  bca:  () => ({x: width*0.20, y: height*0.80}),
+};
+
+const simNodes = nodes.map(n => ({...n}));
+// d3.forceLink reads link.source / link.target (resolved against node.id via .id()).
+// Map our authoring fields (s/t) onto that shape once, here, rather than renaming
+// them everywhere they're read below.
+const simEdges = edgeList.map(e => ({...e, source: e.s, target: e.t}));
+
+const simulation = d3.forceSimulation(simNodes)
+  .force('charge', d3.forceManyBody().strength(-210))
+  .force('link', d3.forceLink(simEdges)
+    .id(d => d.id)
+    .distance(d => sourceCluster(d) === targetCluster(d) ? 46 : 260)
+    .strength(d => sourceCluster(d) === targetCluster(d) ? 0.7 : 0.05))
+  .force('x', d3.forceX(d => clusterCenter[d.cluster]().x).strength(0.12))
+  .force('y', d3.forceY(d => clusterCenter[d.cluster]().y).strength(0.12))
+  .force('collide', d3.forceCollide(d => radiusFor(d) + 14));
+
+function sourceCluster(d){ return (typeof d.source === 'object' ? d.source.cluster : nodeById[d.source]?.cluster); }
+function targetCluster(d){ return (typeof d.target === 'object' ? d.target.cluster : nodeById[d.target]?.cluster); }
+
+function radiusFor(d){
+  if(d.kind === 'class') return 8;
+  if(d.kind === 'relationship') return 6;
+  if(d.kind === 'requirement') return d.unmet ? 7 : 9;
+  return 7;
+}
+
+const zoom = d3.zoom().scaleExtent([0.3, 3]).on('zoom', (ev) => {
+  gRoot.attr('transform', ev.transform);
+});
+svg.call(zoom);
+
+// edges
+const edgeSel = gEdges.selectAll('path.edge')
+  .data(simEdges)
+  .join('path')
+  .attr('class', 'edge')
+  .attr('fill', 'none')
+  .attr('stroke', d => d.k === 'structural' ? CLUSTER_HEX[sourceCluster(d)] : EDGE_COLOR[d.k])
+  .attr('stroke-width', d => d.k === 'mapping' ? 2 : d.k === 'requirement' ? 1.8 : 1.2)
+  .attr('stroke-opacity', d => d.k === 'structural' ? 0.38 : d.k === 'requirement' ? 0.75 : 0.65)
+  .attr('stroke-dasharray', d => d.k === 'mapping' ? '1,0' : d.k === 'requirement' ? '1,0' : d.k === 'analogy' ? '5,4' : d.k === 'gap' ? '1,4' : null);
+
+// nodes
+const nodeGroup = gNodes.selectAll('g.node')
+  .data(simNodes)
+  .join('g')
+  .attr('class', 'node')
+  .style('cursor','pointer')
+  .call(d3.drag()
+    .on('start', dragstarted)
+    .on('drag', dragged)
+    .on('end', dragended))
+  .on('click', (ev,d) => { ev.stopPropagation(); selectNode(d); })
+  .on('mouseenter', (ev,d) => hoverNode(d))
+  .on('mouseleave', () => hoverNode(null));
+
+nodeGroup.each(function(d){
+  const g = d3.select(this);
+  const color = CLUSTER_HEX[d.cluster];
+  if(d.kind === 'requirement'){
+    // Diamond outline for every requirement-domain node; unmet ones are hollow (no fill) —
+    // the visual absence of fill is deliberately the same signal as their missing edges.
+    const diamond = 'M0,-10 L10,0 L0,10 L-10,0 Z';
+    g.append('path').attr('class','shape').attr('d', diamond)
+      .attr('fill', d.unmet ? 'none' : color)
+      .attr('fill-opacity', d.unmet ? 0 : 0.55)
+      .attr('stroke', d.unmet ? 'var(--gap)' : color)
+      .attr('stroke-width', d.unmet ? 1.6 : 1.2)
+      .attr('stroke-dasharray', d.unmet ? '3,2' : null);
+  } else if(d.kind === 'class'){
+    g.append('rect').attr('class','shape').attr('width', 14).attr('height', 14)
+      .attr('x',-7).attr('y',-7).attr('rx',3).attr('fill', color).attr('fill-opacity', 0.85);
+  } else if(d.kind === 'relationship'){
+    g.append('circle').attr('class','shape').attr('r', 6).attr('fill', color).attr('fill-opacity', 0.85);
+  } else {
+    g.append('path').attr('class','shape')
+      .attr('d','M0,-9 L8,7 L-8,7 Z').attr('fill', color).attr('fill-opacity', 0.7);
+  }
+  g.append('circle').attr('class','ring').attr('r', 13).attr('fill','none')
+    .attr('stroke', color).attr('stroke-width', 1.4).attr('stroke-opacity', 0);
+});
+
+nodeGroup.append('text')
+  .attr('class','node-label')
+  .attr('x', 12).attr('y', 4)
+  .attr('font-size', 10.5)
+  .attr('fill', 'var(--text-dim)')
+  .text(d => d.label);
+
+svg.on('click', () => selectNode(null));
+
+simulation.on('tick', () => {
+  edgeSel.attr('d', d => {
+    const sx=d.source.x, sy=d.source.y, tx=d.target.x, ty=d.target.y;
+    const dx = tx-sx, dy = ty-sy;
+    const dr = Math.sqrt(dx*dx+dy*dy) * (sourceCluster(d)===targetCluster(d) ? 0 : 1.4);
+    return dr === 0 ? `M${sx},${sy}L${tx},${ty}` : `M${sx},${sy}A${dr},${dr} 0 0,1 ${tx},${ty}`;
+  });
+  nodeGroup.attr('transform', d => `translate(${d.x},${d.y})`);
+});
+
+function dragstarted(ev,d){ if(!ev.active) simulation.alphaTarget(0.25).restart(); d.fx=d.x; d.fy=d.y; }
+function dragged(ev,d){ d.fx=ev.x; d.fy=ev.y; }
+function dragended(ev,d){ if(!ev.active) simulation.alphaTarget(0); d.fx=null; d.fy=null; }
+
+/* ---------- selection / hover highlighting ---------- */
+let selectedId = null;
+function hoverNode(d){
+  if(selectedId) return; // don't fight an active selection
+  applyHighlight(d ? d.id : null);
+}
+function selectNode(d){
+  selectedId = d ? d.id : null;
+  applyHighlight(selectedId);
+  renderInspector(d);
+}
+function applyHighlight(id){
+  if(!id){
+    nodeGroup.select('.shape').attr('fill-opacity', n => n.kind==='class'?0.85:(n.kind==='requirement'?(n.unmet?0:0.55):0.7)).attr('opacity',1);
+    nodeGroup.attr('opacity', 1);
+    nodeGroup.select('.ring').attr('stroke-opacity', 0);
+    edgeSel.attr('opacity', 1);
+    nodeGroup.select('text').attr('fill','var(--text-dim)').attr('font-weight', 400);
+    return;
+  }
+  const neighbors = new Set([id]);
+  simEdges.forEach(e => {
+    if(e.source.id === id) neighbors.add(e.target.id);
+    if(e.target.id === id) neighbors.add(e.source.id);
+  });
+  nodeGroup.attr('opacity', n => neighbors.has(n.id) ? 1 : 0.15);
+  nodeGroup.select('.ring').attr('stroke-opacity', n => n.id === id ? 1 : 0);
+  nodeGroup.select('text').attr('font-weight', n => n.id === id ? 600 : 400).attr('fill', n => n.id===id ? 'var(--text)' : 'var(--text-dim)');
+  edgeSel.attr('opacity', e => (e.source.id === id || e.target.id === id) ? 1 : 0.05);
+}
+
+/* ---------- inspector panel ---------- */
+function renderInspector(d){
+  const el = document.getElementById('sidebar-content');
+  if(!d){
+    el.innerHTML = `
+      <div class="side-section">
+        <h3>Inspector</h3>
+        <p class="empty-hint">This is the conceptual model of all three formats — how their classes, relationships, and modules relate. Explore it first to understand what a compliant, well-formed model should contain. When you're ready, <b>Analyze a model (optional)</b> checks an actual IFC-BIM or CityGML file against it, surfacing patterns, coverage, and anything non-standard.</p>
+      </div>
+      <div class="side-section methodology">
+        <b>Scope note.</b> This checks vocabulary and structural usage against the modeled entities/modules here — it is not a full EXPRESS or XSD schema validator, and it does not assess structural, code, or life-safety compliance. It is a fast first pass to flag patterns and outliers in a submitted model, meant to sit ahead of a qualified reviewer's sign-off, not replace it. IFC5/IFCX is still an alpha, evolving format; its parsing is best-effort.
+      </div>`;
+    return;
+  }
+  const clusterLabel = {ifc4:'IFC4', ifc5:'IFC5 / IFCX', gml3:'CityGML 3.0', bca:'BCA requirement (BLUEPRINT brief)'}[d.cluster];
+  const color = CLUSTER_HEX[d.cluster];
+  const rels = simEdges.filter(e => e.source.id===d.id || e.target.id===d.id);
+  const relHtml = rels.map(e => {
+    const other = e.source.id===d.id ? e.target : e.source;
+    const dir = e.source.id===d.id ? '→' : '←';
+    const style = e.k==='mapping' ? `color:${EDGE_COLOR.mapping}` : e.k==='requirement' ? `color:${EDGE_COLOR.requirement}` : e.k==='analogy' ? `color:${EDGE_COLOR.analogy}` : e.k==='gap' ? `color:${EDGE_COLOR.gap}` : `color:${CLUSTER_HEX[other.cluster]}`;
+    return `<li><span class="rel-verb">${dir} ${e.v || e.k}</span><span class="rel-target" style="${style}">${other.label}</span>
+      <div style="color:var(--text-faint); font-size:10.5px; margin-top:2px;">${clusterLabelShort(other.cluster)}</div></li>`;
+  }).join('');
+
+  const tierBadge = d.tier ? {
+    top:'<span class="tier-tag top">Top priority</span>',
+    priority:'<span class="tier-tag priority">Priority</span>',
+    full:'<span class="tier-tag full">Full methodology</span>'
+  }[d.tier] : '';
+  const unmetBanner = d.unmet ? `
+    <div style="margin-top:10px; padding:9px 11px; border-radius:6px; background:rgba(226,89,107,0.1); border:1px solid rgba(226,89,107,0.3); color:#f2919d; font-size:11.5px; line-height:1.5;">
+      ⚑ The BLUEPRINT brief names this as a required information domain but cites no IFC or CityGML construct for it. This is a gap in the brief's documentation, not a limit of what the standards can express.
+    </div>` : '';
+
+  el.innerHTML = `
+    <div class="side-section">
+      <h3>Inspector <span class="close-btn" onclick="selectNode(null)">✕ clear</span></h3>
+      <p class="node-title" style="color:${color}">${d.label}</p>
+      <span class="node-cluster-tag" style="background:${color}22; color:${color};">${clusterLabel}</span>
+      ${tierBadge ? `<div style="margin-bottom:8px;">${tierBadge}</div>` : ''}
+      <div class="node-kind">${d.kind}</div>
+      <div class="node-desc">${d.blurb || 'No extended description authored for this node yet — its role is shown by its connections below.'}</div>
+      ${unmetBanner}
+    </div>
+    <div class="side-section">
+      <h3>Connections (${rels.length})</h3>
+      <ul class="rel-list">${relHtml || '<li style="color:var(--text-faint)">No modeled connections — see the note above.</li>'}</ul>
+    </div>
+  `;
+}
+function clusterLabelShort(c){ return {ifc4:'IFC4', ifc5:'IFC5', gml3:'CityGML 3.0', bca:'BCA requirement'}[c]; }
+
+/* ---------- search ---------- */
+document.getElementById('search').addEventListener('input', (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  if(!q){ applyHighlight(selectedId); return; }
+  const matches = new Set(simNodes.filter(n => n.label.toLowerCase().includes(q)).map(n=>n.id));
+  nodeGroup.attr('opacity', n => matches.has(n.id) ? 1 : 0.1);
+  edgeSel.attr('opacity', e2 => (matches.has(e2.source.id) && matches.has(e2.target.id)) ? 1 : 0.04);
+});
+
+/* ---------- cluster toggles ---------- */
+const activeClusters = new Set(['ifc4','ifc5','gml3']);
+function toggleCluster(c, el){
+  if(activeClusters.has(c)){ activeClusters.delete(c); el.classList.remove('active'); }
+  else { activeClusters.add(c); el.classList.add('active'); }
+  nodeGroup.style('display', n => activeClusters.has(n.cluster) ? null : 'none');
+  edgeSel.style('display', e => (activeClusters.has(sourceCluster(e)) && activeClusters.has(targetCluster(e))) ? null : 'none');
+}
+
+window.addEventListener('resize', () => { measure(); simulation.alpha(0.3).restart(); });
+
+/* ============================================================
+   FILE ANALYSIS
+   ============================================================ */
+const IFC4_KNOWN_EXTRA = ['IFCOWNERHISTORY','IFCPERSON','IFCORGANIZATION','IFCAPPLICATION','IFCUNITASSIGNMENT',
+  'IFCSIUNIT','IFCMEASUREWITHUNIT','IFCLOCALPLACEMENT','IFCAXIS2PLACEMENT3D','IFCPROPERTYSINGLEVALUE',
+  'IFCCURTAINWALL','IFCPLATE','IFCMEMBER','IFCCOVERING','IFCFURNISHINGELEMENT','IFCFLOWSEGMENT',
+  'IFCFLOWFITTING','IFCFLOWTERMINAL','IFCRAILING','IFCBUILDINGELEMENTPROXY','IFCOPENINGELEMENT',
+  'IFCANNOTATION','IFCGRID','IFCSTYLEDITEM','IFCPRESENTATIONLAYERASSIGNMENT','IFCCLASSIFICATION',
+  'IFCCLASSIFICATIONREFERENCE','IFCPOLYLINE','IFCCARTESIANPOINT','IFCFACETEDBREP'];
+
+const GML_MODULE_NS = [
+  {re:/citygml\/building\//i, key:'gml3_Building'},
+  {re:/citygml\/bridge\//i, key:'gml3_Bridge'},
+  {re:/citygml\/tunnel\//i, key:'gml3_Tunnel'},
+  {re:/citygml\/construction\//i, key:'gml3_Construction'},
+  {re:/citygml\/cityfurniture\//i, key:'gml3_CityFurniture'},
+  {re:/citygml\/cityobjectgroup\//i, key:'gml3_CityObjectGroup'},
+  {re:/citygml\/landuse\//i, key:'gml3_LandUse'},
+  {re:/citygml\/relief\//i, key:'gml3_Relief'},
+  {re:/citygml\/transportation\//i, key:'gml3_TrafficSpace'},
+  {re:/citygml\/vegetation\//i, key:'gml3_Vegetation'},
+  {re:/citygml\/waterbody\//i, key:'gml3_WaterBody'},
+  {re:/citygml\/appearance\//i, key:'gml3_Appearance'},
+  {re:/citygml\/pointcloud\//i, key:'gml3_PointCloud'},
+  {re:/citygml\/dynamizer\//i, key:'gml3_Dynamizer'},
+];
+
+document.getElementById('fileInput').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  if(f) handleFile(f);
+});
+
+['dragover','drop'].forEach(evt => window.addEventListener(evt, e => e.preventDefault()));
+window.addEventListener('dragenter', () => document.getElementById('dropzone-overlay').classList.add('show'));
+window.addEventListener('dragleave', (e) => { if(e.relatedTarget===null) document.getElementById('dropzone-overlay').classList.remove('show'); });
+window.addEventListener('drop', (e) => {
+  document.getElementById('dropzone-overlay').classList.remove('show');
+  const f = e.dataTransfer.files[0];
+  if(f) handleFile(f);
+});
+
+function handleFile(file){
+  showToast(`Reading ${file.name}…`);
+  const reader = new FileReader();
+  reader.onload = () => {
+    const text = reader.result;
+    const name = file.name.toLowerCase();
+    if(name.endsWith('.ifcx') || (name.endsWith('.json') && text.trim().startsWith('['))){
+      analyzeIfcx(text, file.name);
+    } else if(name.endsWith('.ifc')){
+      analyzeIfcStep(text, file.name);
+    } else if(name.endsWith('.gml') || name.endsWith('.xml') || name.endsWith('.citygml')){
+      analyzeCityGml(text, file.name);
+    } else {
+      // sniff content
+      const t = text.trim();
+      if(t.startsWith('ISO-10303')) analyzeIfcStep(text, file.name);
+      else if(t.startsWith('<')) analyzeCityGml(text, file.name);
+      else if(t.startsWith('[') || t.startsWith('{')) analyzeIfcx(text, file.name);
+      else showToast('Unrecognized file format.');
+    }
+  };
+  reader.readAsText(file);
+}
+
+function analyzeIfcStep(text, filename){
+  const matches = [...text.matchAll(/#\d+\s*=\s*([A-Z][A-Z0-9]*)\s*\(/g)].map(m => m[1]);
+  const freq = {};
+  matches.forEach(m => freq[m] = (freq[m]||0)+1);
+  const total = matches.length;
+  const versionMatch = text.match(/FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'/i);
+  const schemaVersion = versionMatch ? versionMatch[1] : 'unknown';
+
+  const modeled = nodes.filter(n => n.cluster==='ifc4' && n.tokens && n.tokens.length);
+  // Entity-instance frequency (freq) only catches "#n=TOKEN(..." headers. Some tokens in this
+  // graph (e.g. IfcEnergyMeasure) are EXPRESS defined types that appear inline as attribute
+  // values, not as their own instance line, so fall back to a whole-file word-boundary count.
+  function countToken(tok){
+    if(freq[tok]) return freq[tok];
+    const re = new RegExp('\\b'+tok+'\\b','g');
+    return (text.match(re)||[]).length;
+  }
+  const hitNodes = [];
+  modeled.forEach(n => {
+    const count = n.tokens.reduce((s,tok) => s + countToken(tok), 0);
+    if(count>0) hitNodes.push({id:n.id, label:n.label, count});
+  });
+  const recognizedTokens = new Set([...modeled.flatMap(n=>n.tokens), ...IFC4_KNOWN_EXTRA]);
+  const unknown = Object.keys(freq).filter(k => !recognizedTokens.has(k)).sort((a,b)=>freq[b]-freq[a]);
+
+  highlightMatches(hitNodes.map(h=>h.id));
+  const bcaCoverage = computeBcaCoverage(hitNodes.map(h=>h.id));
+
+  renderFileReport({
+    filename, format: `IFC (STEP) — schema "${schemaVersion}"`,
+    total,
+    coverageLabel: 'Modeled-entity coverage',
+    hitNodes: hitNodes.sort((a,b)=>b.count-a.count),
+    unknown: unknown.slice(0,25),
+    unknownNote: unknown.length
+      ? `${unknown.length} distinct entity type(s) appear that aren't in this graph's modeled set or the extended IFC4 whitelist. Some are legitimate IFC4 entities simply not drawn here for clarity; others may be IFC2x3-only holdovers, vendor-proprietary extensions, or typos worth a second look.`
+      : `Every distinct entity type in this file matched either a modeled node or the extended IFC4 whitelist — a good sign for standard conformance, though this is a vocabulary check, not full EXPRESS validation.`,
+    extraChecks: [
+      hasToken(freq,'IFCPROJECT') ? null : {level:'flag', text:'No IFCPROJECT found — every valid IFC file needs exactly one. This file may be a fragment or extraction.'},
+      hasToken(freq,'IFCRELSPACEBOUNDARY') ? {level:'hit', text:'Space boundaries are defined — usable for room-by-room retrofit scoping, and it crosswalks cleanly to CityGML 3.0\'s Space/SpaceBoundary model for site context.'} : {level:'flag', text:'No IfcRelSpaceBoundary found — space-by-space retrofit scoping and clash checks against existing fabric will be harder to automate from this file as-is.'},
+    ].filter(Boolean),
+    bcaHtml: renderBcaCoverage(bcaCoverage, '')
+  });
+}
+
+function analyzeIfcx(text, filename){
+  let data;
+  try { data = JSON.parse(text); } catch(e){ showToast('Could not parse as JSON — is this really an .ifcx file?'); return; }
+  const raw = JSON.stringify(data);
+  const componentHits = [];
+  const checks = [
+    {re:/"class"\s*:/i, id:'ifc5_ClassComponent'},
+    {re:/geometry/i, id:'ifc5_GeometryComponent'},
+    {re:/material/i, id:'ifc5_MaterialComponent'},
+    {re:/attributes/i, id:'ifc5_AttributesComponent'},
+    {re:/(parent|children|relat)/i, id:'ifc5_RelationshipComponent'},
+    {re:/bsdd|bsi::/i, id:'ifc5_bSDDClassification'},
+  ];
+  checks.forEach(c => { if(c.re.test(raw)) componentHits.push({id:c.id, label:nodeById[c.id].label, count:(raw.match(new RegExp(c.re,'gi'))||[]).length}); });
+  highlightMatches(['ifc5_IfcxFile', ...componentHits.map(h=>h.id)]);
+  const bcaCoverage = computeBcaCoverage(componentHits.map(h=>h.id));
+
+  const entityCount = Array.isArray(data) ? data.length : Object.keys(data).length;
+
+  renderFileReport({
+    filename, format: 'IFC5 — .ifcx (alpha, JSON/ECS)',
+    total: entityCount,
+    coverageLabel: 'Component types detected (best-effort)',
+    hitNodes: componentHits,
+    unknown: [],
+    unknownNote: 'IFC5/IFCX has no fixed, published vocabulary yet — this is a best-effort keyword scan for the component patterns shown in buildingSMART\'s alpha examples, not a schema-verified check.',
+    extraChecks: [{level:'flag', text:'IFC5 is still an in-development, alpha-stage format. Treat any result here as directional, not authoritative.'}],
+    bcaHtml: renderBcaCoverage(bcaCoverage, 'The BLUEPRINT brief maps its requirements to IFC4 classes, not IFC5 components, so most domains will read as missing here even in a well-formed .ifcx file — that reflects the brief\'s current scope, not a fault in this file.')
+  });
+}
+
+function analyzeCityGml(text, filename){
+  let doc;
+  try { doc = new DOMParser().parseFromString(text, 'application/xml'); }
+  catch(e){ showToast('Could not parse as XML.'); return; }
+  if(doc.querySelector('parsererror')){ showToast('This file is not well-formed XML.'); return; }
+
+  const root = doc.documentElement;
+  const nsAttrs = [...root.attributes].filter(a => a.name.startsWith('xmlns'));
+  let version = 'unrecognized / not CityGML';
+  nsAttrs.forEach(a => {
+    const m = a.value.match(/citygml\/(?:[a-z]+\/)?([0-9](?:\.[0-9])?)$/i);
+    if(m) version = m[1];
+  });
+
+  const allEls = [...doc.getElementsByTagName('*')];
+  const moduleFreq = {};
+  allEls.forEach(el => {
+    const uri = el.namespaceURI || '';
+    let matched = null;
+    for(const rule of GML_MODULE_NS){ if(rule.re.test(uri)){ matched = rule.key; break; } }
+    if(!matched && /citygml\/3\.0$/i.test(uri)) matched = 'gml3_CityModel';
+    if(matched) moduleFreq[matched] = (moduleFreq[matched]||0)+1;
+  });
+  const hitNodes = Object.entries(moduleFreq).map(([id,count]) => ({id, label: nodeById[id]?.label || id, count}));
+  highlightMatches(hitNodes.map(h=>h.id));
+  const bcaCoverage = computeBcaCoverage(hitNodes.map(h=>h.id));
+
+  const unknownNs = new Set();
+  allEls.forEach(el => {
+    const uri = el.namespaceURI || '';
+    if(!uri) return;
+    const isCore = /opengis\.net\/(citygml|gml)/i.test(uri);
+    if(!isCore) unknownNs.add(uri);
+  });
+
+  renderFileReport({
+    filename, format: `CityGML — version ${version}`,
+    total: allEls.length,
+    coverageLabel: 'Thematic module usage',
+    hitNodes: hitNodes.sort((a,b)=>b.count-a.count),
+    unknown: [...unknownNs].slice(0,15),
+    unknownNote: unknownNs.size
+      ? `${unknownNs.size} non-CityGML-core namespace(s) in use — most likely Application Domain Extensions (ADE). Not a problem in itself, but worth confirming the ADE is documented and versioned alongside the file.`
+      : 'No namespaces outside CityGML core/thematic modules detected.',
+    extraChecks: [
+      version==='3.0' ? {level:'hit', text:'Declares CityGML 3.0 — Space/SpaceBoundary concepts apply, and it can in principle round-trip IFC space-boundary data more cleanly than 2.0 could.'} :
+        (version.startsWith('2') || version.startsWith('1')) ? {level:'flag', text:`Declares CityGML ${version}, not 3.0 — the unified Space/SpaceBoundary model and Storey/BuildingUnit concepts referenced in this graph won't apply directly.`} :
+        {level:'flag', text:'Could not confirm a CityGML version from the namespace declarations.'}
+    ],
+    bcaHtml: renderBcaCoverage(bcaCoverage, 'The BLUEPRINT brief maps its requirements to IFC4 classes, so a CityGML file — even a rich one — won\'t satisfy domains like Cost or Sensors on its own. Read this as "what this file alone can\'t cover," not as a fault in the file: CityGML\'s real contribution here is site/outdoor context (see the Context data domain and the georeferencing tie-in) that IFC handles poorly.')
+  });
+}
+
+function hasToken(freq, tok){ return !!freq[tok]; }
+
+// Given the set of graph-node ids actually found in an uploaded file, work out which
+// BCA (BLUEPRINT brief) information-requirement domains that file can currently support.
+function computeBcaCoverage(hitIds){
+  const hitSet = new Set(hitIds);
+  return bcaDomains.map(dom => {
+    if(dom.unmet) return {id:dom.id, label:dom.label, tier:dom.tier, status:'out-of-scope', targets:[], matchedTargets:[]};
+    const targets = bcaRequirementMap[dom.id] || [];
+    const matchedTargets = targets.filter(t => hitSet.has(t));
+    return {
+      id:dom.id, label:dom.label, tier:dom.tier,
+      status: matchedTargets.length>0 ? 'satisfied' : 'missing',
+      targets, matchedTargets
+    };
+  });
+}
+
+function renderBcaCoverage(coverage, formatCaveat){
+  const order = {satisfied:0, missing:1, 'out-of-scope':2};
+  const sorted = [...coverage].sort((a,b) => order[a.status]-order[b.status]);
+  const satisfiedCount = coverage.filter(c=>c.status==='satisfied').length;
+  const inScopeCount = coverage.filter(c=>c.status!=='out-of-scope').length;
+  const rows = sorted.map(c => {
+    const icon = c.status==='satisfied' ? '✓' : c.status==='missing' ? '✕' : '—';
+    const color = c.status==='satisfied' ? '#8be3c4' : c.status==='missing' ? '#f2919d' : 'var(--text-faint)';
+    const note = c.status==='satisfied'
+      ? `${c.matchedTargets.length}/${c.targets.length} mapped construct(s) present`
+      : c.status==='missing'
+        ? (c.targets.length ? `expects ${c.targets.map(t=>nodeById[t]?.label).join(', ')} — none found` : 'no mapped construct in this file')
+        : 'not mapped to any construct in the source brief';
+    return `<div class="stat-row" style="align-items:flex-start;">
+      <span style="flex:1; color:${color};">${icon} ${c.label}${c.tier ? ` <span style="color:var(--text-faint); font-weight:400;">(${c.tier==='top'?'top priority':c.tier==='priority'?'priority':'full methodology'})</span>` : ''}</span>
+    </div>
+    <div style="color:var(--text-faint); font-size:10.5px; margin:-2px 0 6px; padding-left:2px;">${note}</div>`;
+  }).join('');
+
+  return `
+    <div class="side-section">
+      <h3>BCA / renovation readiness (${satisfiedCount}/${inScopeCount} in-scope domains)</h3>
+      <p class="empty-hint" style="margin-bottom:8px;">Checked against the BLUEPRINT brief's own information-requirements table. ${formatCaveat || ''}</p>
+      ${rows}
+      <p class="empty-hint" style="margin-top:6px; color:var(--text-faint);">"—" rows are domains the brief itself doesn't map to any construct yet (see the BCA requirements cluster) — no file can satisfy those until the brief is extended.</p>
+    </div>`;
+}
+
+function highlightMatches(ids){
+  const set = new Set(ids);
+  nodeGroup.select('.ring')
+    .attr('stroke-opacity', n => set.has(n.id) ? 1 : 0)
+    .attr('stroke', n => set.has(n.id) ? '#ffffff' : CLUSTER_HEX[n.cluster]);
+  nodeGroup.attr('opacity', n => set.size===0 ? 1 : (set.has(n.id) ? 1 : 0.18));
+}
+
+function renderFileReport(r){
+  const el = document.getElementById('sidebar-content');
+  const rows = r.hitNodes.map(h => `
+    <div class="stat-row"><span>${h.label}</span><b>${h.count}</b></div>
+    <div class="bar"><div style="width:${Math.min(100, (h.count / Math.max(1,r.hitNodes[0].count))*100)}%; background:var(--gml3);"></div></div>
+  `).join('') || '<p class="empty-hint">No matches against this graph\'s modeled vocabulary.</p>';
+
+  const checksHtml = (r.extraChecks||[]).map(c => `
+    <div class="stat-row" style="align-items:flex-start; color:${c.level==='flag'?'#f2919d':'#8be3c4'};">
+      <span style="flex:1; font-size:11.5px; line-height:1.5;">${c.level==='flag'?'⚑':'✓'} ${c.text}</span>
+    </div>`).join('');
+
+  const unknownHtml = r.unknown.length ? `<div class="tok-list">${r.unknown.map(u=>`<span class="tok flag">${u}</span>`).join('')}</div>` : '';
+
+  el.innerHTML = `
+    <div class="side-section">
+      <h3>File analysis <span class="close-btn" onclick="clearFileReport()">✕ clear</span></h3>
+      <p class="node-title" style="font-size:13px;">${r.filename}</p>
+      <div class="node-kind" style="margin-bottom:6px;">${r.format}</div>
+      <div class="stat-row"><span>Total elements / instances parsed</span><b>${r.total}</b></div>
+    </div>
+    ${r.bcaHtml || ''}
+    <div class="side-section">
+      <h3>${r.coverageLabel}</h3>
+      ${rows}
+    </div>
+    ${checksHtml ? `<div class="side-section"><h3>Signals</h3>${checksHtml}</div>` : ''}
+    <div class="side-section">
+      <h3>Unrecognized / unmapped tokens</h3>
+      <p class="empty-hint" style="margin-bottom:6px;">${r.unknownNote}</p>
+      ${unknownHtml}
+    </div>
+    <div class="side-section methodology">
+      <b>Scope note.</b> This is a structural/vocabulary check against the entities and modules modeled in this graph, not a full EXPRESS or XSD conformance validator, and not a substitute for a qualified reviewer's sign-off on a renovation submission. Use it to spot patterns and outliers fast, then verify anything load-bearing — structural, fire, accessibility — against the official schema and applicable code.
+    </div>
+  `;
+}
+function clearFileReport(){ highlightMatches([]); renderInspector(null); }
+
+function openBrief(){ document.getElementById('brief-overlay').classList.add('show'); }
+function closeBrief(){ document.getElementById('brief-overlay').classList.remove('show'); }
+
+function showToast(msg){
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(showToast._h);
+  showToast._h = setTimeout(()=>t.classList.remove('show'), 3200);
+}
+</script>
+</body>
+</html>

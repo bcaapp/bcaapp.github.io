@@ -1,80 +1,2391 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-  <meta charset="utf-8">
-  <!-- Include the CesiumJS JavaScript and CSS files -->
-  <script src="https://cesium.com/downloads/cesiumjs/releases/1.144/Build/Cesium/Cesium.js"></script>
-  <link href="https://cesium.com/downloads/cesiumjs/releases/1.144/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>UCL geoBIM BCA App</title>
 
-  <link rel="stylesheet" href="src/css/main.css">
+<script src="https://cesium.com/downloads/cesiumjs/releases/1.144/Build/Cesium/Cesium.js"></script>
+<link href="https://cesium.com/downloads/cesiumjs/releases/1.144/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.15.2/mqtt.min.js"></script>
 
-  <script src="https://tiles.stadiamaps.com/styles/alidade_smooth_dark.json"></script>
+<style>
+  :root{
+    --ucl-purple:#500778; --ucl-purple-bright:#7E22CE;
+    --bg:#0c0d10; --panel:#141519; --panel-2:#1b1c22; --line:#2a2b32; --line-soft:#212228;
+    --text:#eef0f3; --text-dim:#9ea3ad; --text-faint:#5f6470;
+    --s1:#3ecf8e; --s2:#8bd450; --s3:#ffb000; --s4:#ff8a3d; --s5:#ff5c5c; /* score 1..5 */
+    --cyan:#4dd8e8; --sans:'Inter',system-ui,sans-serif; --mono:'IBM Plex Mono',ui-monospace,monospace;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--text);font-family:var(--sans);overflow:hidden;}
+  #cesiumContainer{position:absolute;inset:0;}
+  .cesium-viewer-bottom{ display:none !important; } /* hide default credit bar clutter, real credits shown in About */
+  ::-webkit-scrollbar{width:9px;height:9px;} ::-webkit-scrollbar-track{background:var(--panel);}
+  ::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px;}
 
+  /* ---------------- Top bar ---------------- */
+  #topbar{
+    position:absolute;top:0;left:0;right:0;z-index:40;display:flex;align-items:center;gap:14px;
+    padding:10px 16px;background:linear-gradient(180deg, rgba(10,11,14,0.92), rgba(10,11,14,0.55));
+    backdrop-filter:blur(6px);
+  }
+  .brand{display:flex;align-items:center;gap:10px;flex-shrink:0;}
+  .brand .mark{width:32px;height:32px;border-radius:6px;background:var(--ucl-purple);display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-weight:700;font-size:12px;color:#fff;}
+  .brand h1{font-size:15px;margin:0;font-weight:700;letter-spacing:0.01em;}
+  .brand .sub{font-size:10.5px;color:var(--text-faint);font-family:var(--mono);}
+
+  .site-select{display:flex;align-items:center;gap:6px;}
+  .site-select select{background:var(--panel-2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font-size:12.5px;font-family:var(--sans);}
+
+  .topbar-spacer{flex:1;}
+  .top-actions{display:flex;align-items:center;gap:8px;}
+  .pill-btn{
+    display:flex;align-items:center;gap:6px;background:var(--panel-2);border:1px solid var(--line);color:var(--text-dim);
+    padding:7px 12px;border-radius:20px;font-size:12px;font-family:var(--sans);cursor:pointer;white-space:nowrap;
+  }
+  .pill-btn:hover{border-color:var(--text-faint);color:var(--text);}
+  .pill-btn.active{border-color:var(--cyan);color:var(--cyan);}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--text-faint);flex-shrink:0;}
+  .dot.connecting{background:var(--s3);animation:pulse 1s infinite;}
+  .dot.connected{background:var(--s1);box-shadow:0 0 6px var(--s1);}
+  .dot.error{background:var(--s5);box-shadow:0 0 6px var(--s5);}
+  @keyframes pulse{0%,100%{opacity:1;}50%{opacity:.25;}}
+
+  /* ---------------- Panels shared look ---------------- */
+  .glass-panel{
+    background:rgba(20,21,25,0.92);border:1px solid var(--line);border-radius:10px;
+    box-shadow:0 12px 40px rgba(0,0,0,0.5);backdrop-filter:blur(4px);
+  }
+
+  /* ---------------- Room list (left) ---------------- */
+  #roomListPanel{
+    position:absolute;left:14px;top:66px;bottom:14px;width:290px;z-index:30;display:flex;flex-direction:column;overflow:hidden;
+  }
+  #roomListPanel.collapsed{width:44px;}
+  #roomListPanel.collapsed #roomListBody, #roomListPanel.collapsed .rl-search{display:none;}
+  .rl-head{display:flex;align-items:center;gap:8px;padding:11px 12px;border-bottom:1px solid var(--line);}
+  .rl-head h2{font-size:12.5px;margin:0;flex:1;text-transform:uppercase;letter-spacing:0.08em;color:var(--text-dim);}
+  .rl-toggle{background:none;border:none;color:var(--text-faint);cursor:pointer;font-size:14px;padding:2px 4px;}
+  .rl-search{padding:8px 12px;border-bottom:1px solid var(--line);}
+  .rl-search input{width:100%;background:var(--panel-2);border:1px solid var(--line);color:var(--text);border-radius:6px;padding:7px 9px;font-size:12px;}
+  #roomListBody{overflow-y:auto;padding:6px 8px 14px;}
+  .rl-floor{margin-top:8px;}
+  .rl-floor-title{font-size:10px;text-transform:uppercase;letter-spacing:0.08em;color:var(--text-faint);padding:5px 6px 4px;}
+  .rl-room{
+    display:flex;align-items:center;gap:8px;padding:8px 8px;border-radius:6px;cursor:pointer;font-size:12.5px;
+  }
+  .rl-room:hover{background:var(--panel-2);}
+  .rl-room.selected{background:rgba(126,34,204,0.18);border:1px solid rgba(126,34,204,0.5);}
+  .rl-badge{width:9px;height:9px;border-radius:50%;flex-shrink:0;background:var(--text-faint);}
+  .rl-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-dim);}
+  .rl-num{font-family:var(--mono);font-size:10px;color:var(--text-faint);}
+  .rl-score{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--text-faint);min-width:16px;text-align:right;}
+
+  /* ---------------- Room detail sidebar (right) ---------------- */
+  #roomPanel{
+    position:absolute;right:14px;top:66px;bottom:14px;width:380px;z-index:30;display:none;flex-direction:column;overflow:hidden;
+  }
+  #roomPanel.show{display:flex;}
+  .rp-head{padding:14px 16px 10px;border-bottom:1px solid var(--line);}
+  .rp-head .rp-eyebrow{font-family:var(--mono);font-size:10px;color:var(--text-faint);text-transform:uppercase;letter-spacing:0.08em;}
+  .rp-head h2{margin:4px 0 2px;font-size:17px;font-weight:700;}
+  .rp-head .rp-sub{font-size:11.5px;color:var(--text-dim);}
+  .rp-close{position:absolute;top:12px;right:12px;background:none;border:none;color:var(--text-faint);font-size:18px;cursor:pointer;}
+  #roomPanelBody{flex:1;overflow-y:auto;padding:14px 16px 20px;}
+
+  .bca-total{display:flex;align-items:center;gap:12px;padding:12px;border-radius:9px;background:var(--panel-2);border:1px solid var(--line);margin-bottom:14px;}
+  .bca-total .num{font-family:var(--mono);font-size:28px;font-weight:700;}
+  .bca-total .meta{flex:1;}
+  .bca-total .label{font-size:11px;color:var(--text-faint);text-transform:uppercase;letter-spacing:0.06em;}
+  .bca-total .category{font-size:13px;font-weight:600;margin-top:2px;}
+
+  .bca-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line-soft);}
+  .bca-row:last-child{border-bottom:none;}
+  .bca-row .icon{font-size:16px;width:20px;text-align:center;}
+  .bca-row .name{flex:1;font-size:12.5px;color:var(--text);}
+  .bca-row .sub{font-size:10.5px;color:var(--text-faint);}
+  .score-chip{
+    font-family:var(--mono);font-weight:700;font-size:12px;color:#0a0a0a;padding:2px 9px;border-radius:12px;min-width:20px;text-align:center;
+  }
+  .score-chip.na{background:var(--line);color:var(--text-faint);}
+
+  .section-title{font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:var(--text-faint);margin:16px 0 8px;display:flex;align-items:center;justify-content:space-between;gap:8px;}
+  .cloud-load-btn{
+    font-family:var(--sans);font-size:10px;font-weight:600;text-transform:none;letter-spacing:0;
+    background:none;border:1px solid var(--line);color:var(--text-faint);border-radius:12px;padding:3px 9px;cursor:pointer;
+  }
+  .cloud-load-btn:hover{color:var(--cyan);border-color:var(--cyan);}
+  .cloud-load-btn:disabled{opacity:0.4;cursor:default;}
+
+  .assess-form{background:var(--panel-2);border:1px solid var(--line);border-radius:9px;padding:11px 12px;margin-bottom:10px;}
+  .assess-form .row{display:flex;gap:8px;margin-bottom:8px;}
+  .assess-form select, .assess-form textarea, .assess-form input{
+    width:100%;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:5px;padding:7px 8px;font-size:12px;font-family:var(--sans);
+  }
+  .assess-form textarea{resize:vertical;min-height:44px;}
+  .assess-form .btn{
+    background:var(--ucl-purple);color:#fff;border:none;border-radius:5px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;
+  }
+  .assess-form .btn:hover{background:var(--ucl-purple-bright);}
+  .assess-form .meta{font-size:10px;color:var(--text-faint);margin-top:4px;}
+
+  .metric-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;}
+  .metric-tab{
+    font-family:var(--mono);font-size:10.5px;padding:5px 10px;border-radius:14px;border:1px solid var(--line);
+    background:var(--panel-2);color:var(--text-dim);cursor:pointer;
+  }
+  .metric-tab.active{border-color:var(--cyan);color:var(--cyan);}
+  .mode-tabs{display:flex;gap:6px;margin-bottom:8px;}
+  .mode-tab{
+    font-family:var(--sans);font-size:11px;font-weight:600;padding:5px 12px;border-radius:6px;border:1px solid var(--line);
+    background:var(--panel-2);color:var(--text-dim);cursor:pointer;
+  }
+  .mode-tab.active{border-color:var(--ucl-purple-bright);color:#c084fc;background:rgba(126,34,204,0.12);}
+  #roomChart{width:100%;height:150px;display:block;}
+  .chart-wrap{position:relative;}
+  .chart-tooltip{
+    position:absolute;pointer-events:none;background:rgba(10,11,14,0.95);border:1px solid var(--line);
+    border-radius:6px;padding:6px 9px;font-family:var(--mono);font-size:10.5px;color:var(--text);
+    white-space:nowrap;display:none;z-index:5;transform:translate(-50%,-100%);margin-top:-8px;
+  }
+  .chart-tooltip .tt-v{font-weight:700;color:var(--cyan);}
+  .chart-tooltip .tt-l{color:var(--text-faint);}
+  .chart-axis-labels{display:flex;justify-content:space-between;font-family:var(--mono);font-size:9px;color:var(--text-faint);margin-top:2px;}
+  .stat-row{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px;}
+  .stat-card{background:var(--panel-2);border:1px solid var(--line);border-radius:7px;padding:8px 6px;text-align:center;}
+  .stat-card .v{font-family:var(--mono);font-size:14px;font-weight:700;color:var(--cyan);}
+  .stat-card .l{font-size:9px;color:var(--text-faint);text-transform:uppercase;margin-top:2px;}
+  .stat-card .stat-n{text-transform:none;opacity:0.75;}
+  .no-sensor-note{font-size:11.5px;color:var(--text-faint);padding:10px;border:1px dashed var(--line);border-radius:7px;text-align:center;}
+
+  .history-list{display:flex;flex-direction:column;gap:6px;max-height:180px;overflow-y:auto;}
+  .history-entry{font-size:11px;background:var(--panel-2);border:1px solid var(--line-soft);border-radius:6px;padding:7px 9px;}
+  .history-entry .h-top{display:flex;justify-content:space-between;color:var(--text-dim);font-family:var(--mono);font-size:10px;}
+  .history-entry .h-notes{color:var(--text-dim);margin-top:3px;}
+
+  .env-note{font-size:10.5px;color:var(--text-faint);margin-top:6px;line-height:1.4;}
+
+  .photo-gallery{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px;}
+  .photo-thumb{position:relative;aspect-ratio:1/1;border-radius:6px;overflow:hidden;border:1px solid var(--line-soft);background:var(--panel-2);}
+  .photo-thumb img{width:100%;height:100%;object-fit:cover;cursor:pointer;display:block;}
+  .photo-del{position:absolute;top:2px;right:2px;width:18px;height:18px;line-height:16px;text-align:center;padding:0;border-radius:50%;border:none;background:rgba(0,0,0,0.55);color:#fff;font-size:11px;cursor:pointer;}
+  .photo-del:hover{background:rgba(200,30,30,0.85);}
+  .photo-lightbox{display:none;position:fixed;inset:0;background:rgba(5,5,10,0.88);z-index:999;align-items:center;justify-content:center;cursor:zoom-out;}
+  .photo-lightbox.show{display:flex;}
+  .photo-lightbox img{max-width:90vw;max-height:90vh;border-radius:8px;box-shadow:0 20px 60px rgba(0,0,0,0.6);}
+
+  /* ---------------- Outdoor grid legend / toggle already covered by pill-btn ---------------- */
+
+  /* ---------------- Seat availability modal ---------------- */
+  #seatModal{position:absolute;inset:0;background:rgba(0,0,0,0.6);z-index:60;display:none;align-items:center;justify-content:center;}
+  #seatModal.show{display:flex;}
+  .seat-box{width:560px;max-width:92vw;height:520px;max-height:86vh;display:flex;flex-direction:column;}
+  .seat-box .sm-head{display:flex;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);}
+  .seat-box .sm-head h3{margin:0;flex:1;font-size:14px;}
+  .seat-box .sm-head button{background:none;border:none;color:var(--text-faint);font-size:18px;cursor:pointer;}
+  .seat-box iframe{flex:1;width:100%;border:none;background:#fff;}
+
+  #schemaModal{position:absolute;inset:0;background:rgba(0,0,0,0.65);z-index:60;display:none;align-items:center;justify-content:center;}
+  #schemaModal.show{display:flex;}
+  .schema-box{width:96vw;height:94vh;display:flex;flex-direction:column;}
+  .schema-box .sm-head{display:flex;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);}
+  .schema-box .sm-head h3{margin:0;flex:1;font-size:14px;}
+  .schema-box .sm-head button{background:none;border:none;color:var(--text-faint);font-size:18px;cursor:pointer;}
+  .schema-box iframe{flex:1;width:100%;border:none;background:#0a1120;}
+
+  #liveFeedModal{position:absolute;inset:0;background:rgba(0,0,0,0.65);z-index:60;display:none;align-items:center;justify-content:center;}
+  #liveFeedModal.show{display:flex;}
+  .livefeed-box{width:90vw;height:88vh;display:flex;flex-direction:column;}
+  .livefeed-box .sm-head{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);}
+  .livefeed-box .sm-head h3{margin:0;flex:1;font-size:14px;}
+  .livefeed-box .sm-head button{background:none;border:none;color:var(--text-faint);font-size:18px;cursor:pointer;}
+  .livefeed-count{font-family:var(--mono);font-size:11px;color:var(--text-faint);}
+  .livefeed-controls{display:flex;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line);}
+  .livefeed-controls input{flex:1;background:var(--panel-2);border:1px solid var(--line);color:var(--text);border-radius:5px;padding:7px 9px;font-size:12px;}
+  .livefeed-controls select{background:var(--panel-2);border:1px solid var(--line);color:var(--text);border-radius:5px;padding:7px 9px;font-size:12px;}
+  .livefeed-legend{display:flex;gap:14px;padding:8px 16px;font-size:11px;color:var(--text-dim);border-bottom:1px solid var(--line-soft);}
+  .livefeed-legend .lf-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:-1px;}
+  .lf-stored{background:var(--s1);} .lf-range{background:var(--s5);} .lf-ambiguous{background:var(--s3);} .lf-unmatched{background:var(--text-faint);}
+  .livefeed-list{flex:1;overflow-y:auto;padding:6px 12px;font-family:var(--mono);font-size:11px;}
+  .lf-row{display:grid;grid-template-columns:76px 16px 1fr 1fr 140px;gap:10px;align-items:start;padding:6px 4px;border-bottom:1px solid var(--line-soft);}
+  .lf-row .lf-time{color:var(--text-faint);}
+  .lf-row .lf-topic{color:var(--cyan);word-break:break-all;}
+  .lf-row .lf-payload{color:var(--text-dim);word-break:break-all;}
+  .lf-row .lf-meta{color:var(--text-faint);text-align:right;}
+  .lf-row .lf-meta b{color:var(--text);}
+  .livefeed-empty{padding:30px;text-align:center;color:var(--text-faint);font-size:12px;}
+
+  #surveyFeedModal{position:absolute;inset:0;background:rgba(0,0,0,0.65);z-index:60;display:none;align-items:center;justify-content:center;}
+  #surveyFeedModal.show{display:flex;}
+  .survey-box{width:80vw;height:85vh;display:flex;flex-direction:column;}
+  .survey-box .sm-head{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);}
+  .survey-box .sm-head h3{margin:0;flex:1;font-size:14px;}
+  .survey-box .sm-head button{background:none;border:none;color:var(--text-faint);font-size:18px;cursor:pointer;}
+  .survey-feed-list{display:flex;flex-direction:column;gap:8px;padding:12px 16px;}
+  .survey-entry{background:var(--panel-2);border:1px solid var(--line-soft);border-radius:8px;padding:10px 12px;}
+  .survey-entry .se-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-family:var(--mono);font-size:11px;color:var(--text-dim);flex-wrap:wrap;}
+  .survey-entry .se-room{color:var(--cyan);font-weight:600;}
+  .survey-entry .se-notes{font-size:12.5px;color:var(--text);margin-top:5px;}
+  .survey-entry .se-author{font-size:10.5px;color:var(--text-faint);margin-top:3px;}
+
+  #cloudModal{position:absolute;inset:0;background:rgba(0,0,0,0.65);z-index:60;display:none;align-items:center;justify-content:center;}
+  #cloudModal.show{display:flex;}
+  .cloud-box{width:440px;max-width:92vw;}
+  .cloud-box .sm-head{display:flex;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);}
+  .cloud-box .sm-head h3{margin:0;flex:1;font-size:14px;}
+  .cloud-box .sm-head button{background:none;border:none;color:var(--text-faint);font-size:18px;cursor:pointer;}
+  .cloud-body{padding:16px;}
+  .cloud-body p{font-size:11.5px;color:var(--text-dim);line-height:1.5;margin:0 0 12px;}
+  .cloud-body code{font-family:var(--mono);color:var(--cyan);}
+  .cloud-body label{display:block;font-size:10px;color:var(--text-faint);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;}
+  .cloud-body input{width:100%;background:var(--panel-2);border:1px solid var(--line);color:var(--text);border-radius:5px;padding:8px 9px;font-family:var(--mono);font-size:12px;margin-bottom:12px;}
+  .cloud-actions{display:flex;gap:8px;margin-bottom:10px;}
+  .cloud-status-line{font-family:var(--mono);font-size:11px;color:var(--text-faint);margin-top:4px;}
+  .cloud-status-line.ok{color:var(--s1);}
+  .cloud-status-line.err{color:var(--s5);}
+
+  /* ---------------- Debug raw-properties panel ---------------- */
+  #debugPanel{
+    position:absolute;left:14px;bottom:14px;width:340px;max-height:220px;z-index:35;display:none;flex-direction:column;overflow:hidden;
+  }
+  #debugPanel.show{display:flex;}
+  #debugPanel .dp-head{padding:8px 10px;border-bottom:1px solid var(--line);font-size:11px;color:var(--text-dim);display:flex;}
+  #debugPanel .dp-head span{flex:1;}
+  #debugPanel .dp-head button{background:none;border:none;color:var(--text-faint);cursor:pointer;}
+  #debugBody{overflow-y:auto;padding:8px 10px;font-family:var(--mono);font-size:10.5px;color:var(--text-dim);white-space:pre-wrap;word-break:break-all;}
+
+  /* ---------------- score-colored highlight legend ---------------- */
+  #legendStrip{
+    position:absolute;bottom:14px;left:50%;transform:translateX(-50%);z-index:30;display:flex;gap:10px;
+    padding:8px 14px;font-size:11px;color:var(--text-dim);align-items:center;
+  }
+  #legendStrip .sw{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:4px;vertical-align:-1px;}
+
+  @media (max-width:900px){
+    #roomListPanel{width:230px;} #roomPanel{width:320px;}
+  }
+</style>
 </head>
-
 <body>
-  <div id="cesiumContainer"></div>
-  <script type="module">
-    // Your access token can be found at: https://ion.cesium.com/tokens.
-    // This is the default access token from your ion account
 
-    Cesium.Ion.defaultAccessToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiIxMWMxYjhiZC1jMjBjLTQ3NGUtYTMyMS02OGY4ZTdhMWQ3OGQiLCJpZCI6NTg2MzgsImlhdCI6MTY5NDc1NTM0MH0.6w3AWBjGWYVBjnFeO3DyuSvWtJoWeW_vBY8kosiGp2E";
-    //const viewer = new Cesium.Viewer("cesiumContainer");
+<div id="cesiumContainer"></div>
 
-    var viewer = new Cesium.Viewer('cesiumContainer', {
-      contextOptions: {
-          requestWebgl2: true,
-      },
-      msaaSamples: 4,
-      baseLayerPicker: true,
-      vrButton: true,
-      geocoder: true,
-      navigationHelpButton: true,
-      //terrain: Cesium.Terrain.fromWorldTerrain(),
-      terrainShadows: Cesium.ShadowMode.ENABLED,
-      selectionIndicator: true,
-      shadows: true,
-      timeline: true,
-      sceneModePicker: true
+<!-- ================= Top bar ================= -->
+<div id="topbar">
+  <div class="brand">
+    <div class="mark">BCA</div>
+    <div>
+      <h1>UCL geoBIM BCA App</h1>
+      <div class="sub">Building Condition Assessment · pilot: One Pool Street</div>
+    </div>
+  </div>
+
+  <div class="site-select">
+    <select id="siteSelect">
+      <option value="ops" selected>One Pool Street (pilot)</option>
+      <option value="main">UCL Main Campus — coming soon</option>
+      <option value="east">UCL East Campus — coming soon</option>
+    </select>
+  </div>
+
+  <div class="topbar-spacer"></div>
+
+  <div class="top-actions">
+    <button class="pill-btn" id="mqttBtn"><span class="dot" id="mqttDot"></span><span id="mqttLabel">Connect sensors</span></button>
+    <button class="pill-btn" id="liveFeedBtn">📡 Live feed</button>
+    <button class="pill-btn" id="surveyFeedBtn">📋 Survey feed</button>
+    <button class="pill-btn" id="cloudBtn"><span class="dot" id="cloudDot"></span><span id="cloudLabel">Cloud sync</span></button>
+    <div class="pill-btn" id="opacityControl" style="gap:8px;cursor:default;">
+      <span>👁 Building opacity</span>
+      <input type="range" id="opacitySlider" min="10" max="100" value="45" style="width:70px;vertical-align:middle;" />
+    </div>
+    <button class="pill-btn" id="gridToggleBtn">▦ Outdoor grid</button>
+    <div class="pill-btn" id="gridOffsetControl" style="gap:6px;cursor:default;" title="Nudges the outdoor grid's real-world anchor if it doesn't line up with the building — see Outdoor_Grid_detail.png for the intended layout">
+      <span>Grid E</span>
+      <input type="number" id="gridOffsetEast" value="-40" step="5" style="width:50px;" />
+      <span>N</span>
+      <input type="number" id="gridOffsetNorth" value="-40" step="5" style="width:50px;" />
+      <span style="color:var(--text-faint);font-size:10px;">m</span>
+    </div>
+    <button class="pill-btn" id="debugToggleBtn">🔧 Raw properties</button>
+    <button class="pill-btn" id="schemaBtn">📘 Schema explorer</button>
+    <button class="pill-btn" id="seatBtn">🪑 Seat availability</button>
+  </div>
+</div>
+
+<!-- ================= Room list ================= -->
+<aside id="roomListPanel" class="glass-panel">
+  <div class="rl-head">
+    <h2>Monitored rooms</h2>
+    <button class="rl-toggle" id="rlToggle" title="Collapse">⟨</button>
+  </div>
+  <div class="rl-search"><input type="text" id="rlSearch" placeholder="Search room, e.g. 107 or Lab" /></div>
+  <div id="roomListBody"></div>
+</aside>
+
+<!-- ================= Room detail panel ================= -->
+<aside id="roomPanel" class="glass-panel">
+  <div class="rp-head">
+    <button class="rp-close" id="rpClose">✕</button>
+    <div class="rp-eyebrow" id="rpEyebrow">Room</div>
+    <h2 id="rpTitle">—</h2>
+    <div class="rp-sub" id="rpSub"></div>
+  </div>
+  <div id="roomPanelBody"></div>
+</aside>
+
+<!-- ================= Debug raw feature properties ================= -->
+<aside id="debugPanel" class="glass-panel">
+  <div class="dp-head"><span>Last clicked feature — raw properties</span><button id="debugClose">✕</button></div>
+  <div id="debugBody">Click a room in the 3D view to inspect its property names here — useful for matching this model's IFC schema to the sensor list.</div>
+</aside>
+
+<!-- ================= Legend ================= -->
+<div id="legendStrip" class="glass-panel">
+  <span><span class="sw" style="background:var(--s1)"></span>1 Very good</span>
+  <span><span class="sw" style="background:var(--s2)"></span>2 Good</span>
+  <span><span class="sw" style="background:var(--s3)"></span>3 Fair</span>
+  <span><span class="sw" style="background:var(--s4)"></span>4 Bad</span>
+  <span><span class="sw" style="background:var(--s5)"></span>5 Very bad</span>
+</div>
+
+<!-- ================= Seat availability modal ================= -->
+<div id="seatModal">
+  <div class="seat-box glass-panel">
+    <div class="sm-head"><h3>Live seat availability — UCL Library</h3><button id="seatClose">✕</button></div>
+    <iframe src="https://www.ucl.ac.uk/library/forms/indigo-seat-availability.php?loc=all" title="UCL Library seat availability"></iframe>
+  </div>
+</div>
+
+<!-- ================= Schema explorer modal ================= -->
+<div id="schemaModal">
+  <div class="schema-box glass-panel">
+    <div class="sm-head"><h3>Schema crosswalk — IFC4 / IFC5 / CityGML 3.0</h3><button id="schemaClose">✕</button></div>
+    <iframe src="schema-explorer.html" title="Schema crosswalk explorer"></iframe>
+  </div>
+</div>
+
+<!-- ================= Live MQTT feed modal ================= -->
+<div id="liveFeedModal">
+  <div class="livefeed-box glass-panel">
+    <div class="sm-head">
+      <h3>Live MQTT feed</h3>
+      <span class="livefeed-count"><span id="liveFeedCount">0</span> captured</span>
+      <button id="liveFeedClose">✕</button>
+    </div>
+    <div class="livefeed-controls">
+      <input type="text" id="liveFeedFilter" placeholder="Filter by topic or payload…" />
+      <select id="liveFeedStatusFilter">
+        <option value="all">All messages</option>
+        <option value="stored">Stored</option>
+        <option value="discarded-range">Discarded — out of range</option>
+        <option value="discarded-ambiguous">Discarded — ambiguous type</option>
+        <option value="unparsed">Matched, no numeric value</option>
+        <option value="unmatched">Unmatched (no monitored room)</option>
+      </select>
+      <button class="btn ghost" id="liveFeedPauseBtn">Pause</button>
+      <button class="btn ghost" id="liveFeedClearBtn">Clear</button>
+    </div>
+    <div class="livefeed-legend">
+      <span><span class="lf-dot lf-stored"></span>Stored</span>
+      <span><span class="lf-dot lf-range"></span>Out of range</span>
+      <span><span class="lf-dot lf-ambiguous"></span>Ambiguous type</span>
+      <span><span class="lf-dot lf-unmatched"></span>Unmatched</span>
+    </div>
+    <div id="liveFeedList" class="livefeed-list"></div>
+  </div>
+</div>
+
+<!-- ================= Survey feed modal (building-wide) ================= -->
+<div id="surveyFeedModal">
+  <div class="survey-box glass-panel">
+    <div class="sm-head">
+      <h3>Survey feed — all participant submissions</h3>
+      <span class="livefeed-count" id="surveyFeedSource"></span>
+      <button class="btn ghost" id="surveyFeedRefreshBtn" style="padding:5px 10px;font-size:11px;">Refresh</button>
+      <button id="surveyFeedClose">✕</button>
+    </div>
+    <div class="livefeed-controls">
+      <input type="text" id="surveyFeedFilter" placeholder="Filter by room, author, or notes…" />
+      <select id="surveyFeedKindFilter">
+        <option value="all">All submission types</option>
+        <option value="physical">Physical condition (surveyor)</option>
+        <option value="perception">User perception (participant)</option>
+        <option value="comfort">User comfort (participant)</option>
+      </select>
+    </div>
+    <div id="surveyFeedList" class="livefeed-list survey-feed-list"></div>
+  </div>
+</div>
+
+<!-- ================= Cloud sync settings modal ================= -->
+<div id="cloudModal">
+  <div class="cloud-box glass-panel">
+    <div class="sm-head"><h3>Historical data storage (InfluxDB)</h3><button id="cloudClose">✕</button></div>
+    <div class="cloud-body">
+      <p>Sensor readings and survey submissions are always kept in this browser. Point this at a deployed
+      <code>bca-influx-proxy</code> to also write them to InfluxDB, so history survives beyond this browser
+      and can be pulled back in on demand.</p>
+      <label>Proxy URL</label>
+      <input type="text" id="cloudUrlInput" placeholder="https://your-proxy.example.com" />
+      <div class="cloud-actions">
+        <button class="btn" id="cloudSaveBtn">Save &amp; test</button>
+        <button class="btn ghost" id="cloudDisableBtn">Disable</button>
+      </div>
+      <div id="cloudStatusLine" class="cloud-status-line"></div>
+      <div id="cloudOutboxLine" class="cloud-status-line"></div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+/* ============================================================================
+   UCL geoBIM BCA App
+   One Pool Street pilot: CesiumJS 3D viewer + live MQTT sensor feed +
+   Building Condition Assessment scoring (Physical / Environmental / User
+   perception / User comfort), each 1 (very good) – 5 (very bad), summed to a 4–20 total.
+============================================================================ */
+
+/* ---------- 1. Sensor map (from "Addresses of variables to monitor for
+   One Pool Street") — same data + matching logic as the standalone MQTT
+   dashboard, reused here so live readings can drive the Environmental score
+   and per-room timeline. ---------- */
+const SENSOR_MAP = [{"floor":"Outdoors","roomNumber":"000","roomName":"Outdoors","device":"Humidity and Temperature Sensor","types":["TPS","HMS"],"address":"/PSW B000-XX-MCC-001/Network Variables"},{"floor":"Ground Floor","roomNumber":"001","roomName":"Urban space","device":"Room Sensor G_01_1","types":["TPS","CDS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_PF13_FCU_001/IO Resources/Sensor Bus/Room Sensor G_01_1"},{"floor":"Ground Floor","roomNumber":"001","roomName":"Urban space","device":"Room Sensor G_01_2","types":["TPS","CDS","LMS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_PF13_FCU_001/IO Resources/Sensor Bus/Room Sensor G_01_2"},{"floor":"Ground Floor","roomNumber":"004","roomName":"Office G04","device":"VAV temperature sensor","types":["TPS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW00_MEGR1_RPC_01/Application/Programs/VAV1Cntrl/xSpaceTemp"},{"floor":"Ground Floor","roomNumber":"004","roomName":"Office G04","device":"VAV CO2 sensor","types":["CDS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW00_MEGR1_RPC_01/Application/Programs/VAV1Cntrl/xCo2"},{"floor":"Ground Floor","roomNumber":"007","roomName":"Robotics lab","device":"Wall Sensor G_07_2","types":["TPS","CDS","LMS"],"address":"/PSW TW01-XX-MCC-001/BACnet Interface/IP Network/PD00_RO_FCU_001/IO Resources/Sensor Bus/Wall Sensor G_07_2"},{"floor":"Ground Floor","roomNumber":"009","roomName":"Retail unit","device":"Wall Sensor","types":["TPS","CDS","LMS"],"address":"/PSW PD00-XX-MCC-001/BACnet Interface/IP Network/TW00_RU_FCU_001/IO Resources/Sensor Bus/Wall Sensor"},{"floor":"Ground Floor","roomNumber":"009","roomName":"Retail unit","device":"Wall Sensor","types":["TPS","CDS","LMS"],"address":"/PSW PD00-XX-MCC-001/BACnet Interface/IP Network/TW00_RU_FCU_003/IO Resources/Sensor Bus/Wall Sensor"},{"floor":"Ground Floor","roomNumber":"012","roomName":"Café","device":"Wall Sensor","types":["TPS","CDS"],"address":"/PSW 0000-XX-CE-001/BACnet Interface/IP Network/TW00_CU_FCU_002/IO Resources/Sensor Bus/Wall Sensor"},{"floor":"Ground Floor","roomNumber":"013","roomName":"Ground floor toilet area","device":"Extract Air Temperature Sensor","types":["TPS"],"address":"/PSW TE01-XX-MCC-001/IO Bus/M7-UI-8-AO-V-4/AHU02ExtAirTmp/Value"},{"floor":"Ground Floor","roomNumber":"015","roomName":"Operations - G15","device":"FCU temperature sensor","types":["TPS"],"address":"/PSW 0000-XX-CE-001/BACnet Interface/IP Network/PD00_XX_FCU_001/Application/Points/ReturnAirTemp/Value"},{"floor":"Ground Floor","roomNumber":"016","roomName":"Post room","device":"FCU temperature sensor","types":["TPS"],"address":"/PSW 0000-XX-CE-001/BACnet Interface/IP Network/PD00_XX_FCU_002/Application/Points/ReturnAirTemp/Value"},{"floor":"Ground Floor","roomNumber":"018","roomName":"Light fab workshop","device":"FCU temperature sensor","types":["TPS"],"address":"/PSW 0000-XX-CE-001/BACnet Interface/IP Network/PD00_XX_FCU_004/Application/Network Variables/xMstReturnTemp/Value"},{"floor":"Ground Floor","roomNumber":"019","roomName":"Global Disability Innovation Hub","device":"Wall Sensor","types":["TPS","CDS","LMS"],"address":"/PSW 0000-XX-CE-001/BACnet Interface/IP Network/TE00_GDI_RPC_01/IO Resources/Sensor Bus/Wall Sensor/"},{"floor":"Ground Floor","roomNumber":"020","roomName":"Slade","device":"Wall Sensor","types":["TPS","CDS","LMS"],"address":"/PSW 0000-XX-CE-001/BACnet Interface/IP Network/TE00_SLD_RPC_02/IO Resources/Sensor Bus/Wall Sensor"},{"floor":"Ground Floor","roomNumber":"0C1","roomName":"Reception","device":"Room Sensor","types":["TPS","CDS","LMS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_PF13_FCU_001/IO Resources/Sensor Bus/Room Sensor Reception/"},{"floor":"Floor 1","roomNumber":"101","roomName":"Learning Hub","device":"Wall Sensor","types":["TPS","CDS","LMS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_LBR_RPC_01/IO Resources/Sensor Bus/Wall Sensor"},{"floor":"Floor 1","roomNumber":"102","roomName":"BMS","device":"FCU temperature sensor","types":["TPS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_BMS_FCU_001/Application/Points/ReturnAirTemp/Value"},{"floor":"Floor 1","roomNumber":"104","roomName":"Cinema Plantroom","device":"FCU temperature sensor","types":["TPS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_PF13_FCU_001/Application/Points/ReturnAirTemp/Value"},{"floor":"Floor 1","roomNumber":"105","roomName":"Cinema","device":"AHU extract air temperature sensor","types":["TPS"],"address":"/PSW TW01-XX-MCC-002/IO Bus/M4-UI-8-AO-V-4/ExtAirTmp/Value"},{"floor":"Floor 1","roomNumber":"105","roomName":"Cinema","device":"AHU extract air CO2 sensor","types":["CDS"],"address":"/PSW TW01-XX-MCC-002/IO Bus/M4-UI-8-AO-V-4/ExtAirCo2/Value"},{"floor":"Floor 1","roomNumber":"106","roomName":"Teaching Space 1","device":"Wall Sensor","types":["TPS","CDS","LMS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_TS1_RPC_01/IO Resources/Sensor Bus/Wall Sensor/"},{"floor":"Floor 1","roomNumber":"107","roomName":"Connected Environments Lab","device":"Wall Sensor","types":["TPS","CDS","LMS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_CE1_RPC_01/IO Resources/Sensor Bus/Wall Sensor"},{"floor":"Floor 1","roomNumber":"109","roomName":"Soft Seating Study Area","device":"FCU temperature sensor","types":["TPS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_ATR_FCU_003/Application/Points/ReturnAirTemp/Value"},{"floor":"Floor 1","roomNumber":"110","roomName":"Digital Accessibility Hub","device":"Wall Sensor","types":["TPS","CDS","LMS","HMS"],"address":"/PSW TE01-XX-MCC-001/BACnet Interface/IP Network/TE01_SS1_RPC_01/IO Resources/Sensor Bus/Wall Sensor"},{"floor":"Floor 1","roomNumber":"111","roomName":"Consultation Room","device":"Wall Sensor","types":["TPS","CDS","LMS","HMS"],"address":"/PSW TE01-XX-MCC-001/BACnet Interface/IP Network/TE01_SS2_RPC_01/IO Resources/Sensor Bus/Wall Sensor"},{"floor":"Floor 1","roomNumber":"119","roomName":"Teaching Lab","device":"Wall Sensor","types":["TPS","CDS","LMS","HMS"],"address":"/PSW TE01-XX-MCC-001/BACnet Interface/IP Network/TE01_LB1_RPC_01/IO Resources/Sensor Bus/Wall Sensor"},{"floor":"Floor 1","roomNumber":"1C2","roomName":"Atrium","device":"Wall Sensor","types":["CDS","TPS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_ATR_FCU_007/IO Resources/Sensor Bus/Wall Sensor"},{"floor":"Floor 2","roomNumber":"201","roomName":"Workspace 1","device":"Wall Sensor next to door to 206","types":["TPS","CDS","LMS"],"address":"/PSW TE02-XX-MCC-001/BACnet Interface/IP Network/TW02_WRK1_RPC_01/IO Resources/Sensor Bus/Wall Sensor 2_01_1"},{"floor":"Floor 2","roomNumber":"201","roomName":"Workspace 1","device":"Wall Sensor next to office 201A","types":["TPS","CDS","LMS"],"address":"/PSW TE02-XX-MCC-001/BACnet Interface/IP Network/TW02_Off_RPC_01/IO Resources/Sensor Bus/Wall Sensor 2_01_2"},{"floor":"Floor 2","roomNumber":"201","roomName":"Workspace 1","device":"Wall Sensor in front of door to corridor 2C6","types":["TPS","CDS","LMS"],"address":"/PSW TE02-XX-MCC-001/BACnet Interface/IP Network/TW02_WRK1_RPC_01/IO Resources/Sensor Bus/Wall Sensor 2_01_3"},{"floor":"Floor 3","roomNumber":"301","roomName":"Teaching Space 4","device":"Wall Sensor","types":["TPS","CDS"],"address":"/PSW PD03-XX-CE-001/BACnet Interface/IP Network/TW03_WRK1_FCU_001/IO Resources/Sensor Bus/Wall Sensor"},{"floor":"Floor 3","roomNumber":"313","roomName":"Residential Study Space 5","device":"Wall Sensor","types":["TPS","CDS","LMS"],"address":"/PSW PD03-XX-CE-001/BACnet Interface/IP Network/TE03_TS3_FCU_002/IO Resources/Sensor Bus/Wall Sensor"},{"floor":"Floor 3","roomNumber":"317","roomName":"Common Room","device":"Wall Sensor","types":["TPS","CDS","LMS"],"address":"/PSW PD03-XX-CE-001/BACnet Interface/IP Network/TE03_CM3_FCU_003/IO Resources/Sensor Bus/Wall Sensor"},{"floor":"Floor 1","roomNumber":"107","roomName":"Connected Environments Lab","device":"TW01-CE1-VAV-001","types":["TPS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_CE1_RPC_01/Application/Variables/SpaceTmp"},{"floor":"Floor 1","roomNumber":"107","roomName":"Connected Environments Lab","device":"TW01-CE1-VAV-002","types":["TPS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_CE1_RPC_01/Application/Programs/VAV2Cntrl/xSpaceTemp"},{"floor":"Floor 1","roomNumber":"107","roomName":"Connected Environments Lab","device":"TW01-CE1-VAV-003","types":["TPS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_CE1_RPC_01/Application/Programs/VAV3Cntrl/xSpaceTemp"},{"floor":"Floor 1","roomNumber":"107","roomName":"Connected Environments Lab","device":"TW01-CE1-VAV-004","types":["TPS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_CE1_RPC_02/Application/Programs/VAV1Cntrl/xSpaceTemp"},{"floor":"Floor 1","roomNumber":"107","roomName":"Connected Environments Lab","device":"TW01-CE1-VAV-005","types":["TPS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_CE1_RPC_02/Application/Programs/VAV2Cntrl/xSpaceTemp"},{"floor":"Floor 1","roomNumber":"107","roomName":"Connected Environments Lab","device":"TW01-CE1-VAV-006","types":["TPS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_CE1_RPC_02/Application/Programs/VAV3Cntrl/xSpaceTemp"},{"floor":"Floor 1","roomNumber":"107","roomName":"Connected Environments Lab","device":"TW01_CE1_RPC_01_VAV1","types":["FCV","AVFS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_CE1_RPC_01/Application/Points/VAV1"},{"floor":"Floor 1","roomNumber":"107","roomName":"Connected Environments Lab","device":"TW01_CE1_RPC_01_VAV2","types":["FCV","AVFS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_CE1_RPC_01/Application/Points/VAV2"},{"floor":"Floor 1","roomNumber":"107","roomName":"Connected Environments Lab","device":"TW01_CE1_RPC_01_VAV3","types":["FCV","AVFS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_CE1_RPC_01/Application/Points/VAV3"},{"floor":"Floor 1","roomNumber":"107","roomName":"Connected Environments Lab","device":"TW01_CE1_RPC_02_VAV1","types":["FCV","AVFS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_CE1_RPC_02/Application/Points/VAV1"},{"floor":"Floor 1","roomNumber":"107","roomName":"Connected Environments Lab","device":"TW01_CE1_RPC_02_VAV2","types":["FCV","AVFS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_CE1_RPC_02/Application/Points/VAV2"},{"floor":"Floor 1","roomNumber":"107","roomName":"Connected Environments Lab","device":"TW01_CE1_RPC_02_VAV3","types":["FCV","AVFS"],"address":"/PSW TW01-XX-MCC-002/BACnet Interface/IP Network/TW01_CE1_RPC_02/Application/Points/VAV3"},{"floor":"Outdoors","roomNumber":"—","roomName":"Weather Station (Outdoor Air)","device":"Outdoor air temperature","types":["TPS"],"address":"/PSW PD00-XX-MCC-001/Network Variables/OAT"},{"floor":"Outdoors","roomNumber":"—","roomName":"Weather Station (Outdoor Air)","device":"Outdoor humidity","types":["HMS"],"address":"/PSW PD00-XX-MCC-001/Network Variables/OAH"}];
+const FLOOR_ORDER = ["Outdoors","Ground Floor","Floor 1","Floor 2","Floor 3"];
+
+const TYPE_META = {
+  TPS:  { label:'Temperature',   unit:'°C',   icon:'🌡️', color:'#ffb000' },
+  CDS:  { label:'CO₂ level',     unit:'ppm',  icon:'🫧', color:'#4dd8e8' },
+  LMS:  { label:'Light level',   unit:'lux',  icon:'💡', color:'#ffe066' },
+  HMS:  { label:'Humidity',      unit:'%RH',  icon:'💧', color:'#5b9bd5' },
+  FCV:  { label:'Valve position',unit:'%',    icon:'🌀', color:'#b98cff' },
+  AVFS: { label:'Airflow',       unit:'m³/s', icon:'🌬️', color:'#8cffd0' },
+};
+function typeMeta(t){ return TYPE_META[t] || { label:'Reading', unit:'', icon:'📶', color:'#8b95a1' }; }
+
+// Plausible physical ranges per reading type. mqtt-live.cetools.org carries
+// traffic for the whole campus, not just One Pool Street, so a topic-match
+// false positive (or a glitching sensor) can otherwise inject a wildly
+// out-of-range value into a room's history — and because averages are
+// computed over many points, a single such value is enough to drag a
+// weekly/monthly average far from what the individual recent readings show.
+// Values outside these bounds are dropped at ingestion rather than stored.
+const PLAUSIBLE_RANGE = {
+  TPS:  [-10, 45],    // °C, indoor/outdoor UK building range with margin
+  CDS:  [250, 5000],  // ppm, outdoor baseline ~420 up to poor indoor air quality
+  LMS:  [0, 100000],  // lux, dark room to direct daylight
+  HMS:  [0, 100],     // %RH
+  FCV:  [0, 100],     // % valve open
+  AVFS: [0, 50],      // m³/s, generous ceiling for a terminal unit
+};
+function isPlausible(type, value){
+  const range = PLAUSIBLE_RANGE[type];
+  if(!range) return true;
+  return value >= range[0] && value <= range[1];
+}
+
+function normalize(s){ return (s||'').toLowerCase().replace(/[^a-z0-9]/g,''); }
+
+const DEVICE_CODE_RE = /^[A-Za-z0-9]+(_[A-Za-z0-9]+){1,}$/;
+function extractDeviceKey(address){
+  const segs = address.split('/').map(s => s.trim()).filter(Boolean);
+  let best = null;
+  for(const seg of segs){ if(DEVICE_CODE_RE.test(seg)) best = seg; }
+  if(best) return normalize(best);
+  const plant = (segs[0] || '').replace(/^PSW\s+/i, '');
+  return normalize(plant);
+}
+SENSOR_MAP.forEach((entry, i) => {
+  entry.id = 'sensor_' + i;
+  entry.deviceKey = extractDeviceKey(entry.address);
+  const tailSegs = entry.address.split('/').map(s => s.trim()).filter(Boolean).slice(-2);
+  entry.tailKey = normalize(tailSegs.join(''));
+});
+
+function keywordType(text){
+  const t = text.toLowerCase();
+  if(/co2|xco2/.test(t)) return 'CDS';
+  if(/lux|light/.test(t)) return 'LMS';
+  if(/humid|xrh|\brh\b/.test(t)) return 'HMS';
+  if(/temp|tmp/.test(t)) return 'TPS';
+  if(/flow|damper|fcv|avfs/.test(t)) return 'FCV';
+  if(/vav\d*$/.test(t)) return 'FCV';
+  return null;
+}
+function matchTopic(topic){
+  const normTopic = normalize(topic);
+  if(normTopic.length < 4) return null;
+  // Device keys need to be reasonably long before we trust a substring
+  // match — this is a campus-wide broker, so a short/generic key risks
+  // matching an entirely unrelated building's topic by coincidence.
+  const candidates = SENSOR_MAP.filter(e => e.deviceKey.length >= 8 && normTopic.includes(e.deviceKey));
+  if(candidates.length === 0) return null;
+  if(candidates.length === 1) return candidates[0];
+  const withTail = candidates.find(e => normTopic.includes(e.tailKey));
+  return withTail || candidates[0];
+}
+
+function naturalRoomKey(roomNumber){
+  const m = /^(\d+)/.exec(roomNumber);
+  return m ? [0, parseInt(m[1],10), roomNumber] : [1, 0, roomNumber];
+}
+
+// roomKey -> { floor, roomNumber, roomName, devices:[], types:Set }
+const roomIndex = new Map();
+SENSOR_MAP.forEach(entry => {
+  const key = entry.roomNumber + '||' + entry.roomName;
+  if(!roomIndex.has(key)) roomIndex.set(key, { key, floor: entry.floor, roomNumber: entry.roomNumber, roomName: entry.roomName, devices: [], types: new Set() });
+  const room = roomIndex.get(key);
+  room.devices.push(entry);
+  entry.types.forEach(t => room.types.add(t));
+});
+const orderedRoomKeys = [...roomIndex.keys()].sort((a,b) => {
+  const ra = roomIndex.get(a), rb = roomIndex.get(b);
+  const fi = FLOOR_ORDER.indexOf(ra.floor) - FLOOR_ORDER.indexOf(rb.floor);
+  if(fi !== 0) return fi;
+  const ka = naturalRoomKey(ra.roomNumber), kb = naturalRoomKey(rb.roomNumber);
+  if(ka[0]!==kb[0]) return ka[0]-kb[0];
+  if(ka[1]!==kb[1]) return ka[1]-kb[1];
+  if(ka[2]!==kb[2]) return ka[2]<kb[2]?-1:1;
+  return ra.roomName.localeCompare(rb.roomName);
+});
+
+/* ---------- 2. Local persistence — submissions (physical / perception) and
+   sensor reading history, kept in the browser so scores and trends survive
+   reloads. A production rollout would swap this for a shared backend
+   (e.g. a time-series DB, as CASA's own workshops use InfluxDB) so multiple
+   participants' submissions merge across devices — noted here because this
+   demo's storage is local to one browser. ---------- */
+const LS_PREFIX = 'bca_v1_';
+function lsGet(key, fallback){ try{ const v = localStorage.getItem(LS_PREFIX+key); return v ? JSON.parse(v) : fallback; }catch(e){ return fallback; } }
+function lsSet(key, val){ try{ localStorage.setItem(LS_PREFIX+key, JSON.stringify(val)); }catch(e){ console.warn('BCA storage full or unavailable', e); } }
+
+const READING_CAP = 3000;        // points kept per room+type series
+const READING_MAX_AGE_MS = 120*24*3600*1000; // 120 days
+
+function pushReading(roomKey, type, value, t){
+  t = t || Date.now();
+  const k = 'readings:' + roomKey + ':' + type;
+  let arr = lsGet(k, []);
+  arr.push([t, value]);
+  // Keep strictly time-ordered — charts, "latest", and bucket math all
+  // assume ascending order. MQTT delivery is usually in-order, but a
+  // reconnect/backlog can occasionally deliver a late message out of
+  // sequence, so this is cheap insurance rather than a no-op.
+  arr.sort((a,b) => a[0]-b[0]);
+  const cutoff = Date.now() - READING_MAX_AGE_MS;
+  arr = arr.filter(p => p[0] >= cutoff);
+  if(arr.length > READING_CAP) arr = arr.slice(arr.length - READING_CAP);
+  lsSet(k, arr);
+  cloudWriteReading(roomKey, type, value, t);
+  return arr;
+}
+function getReadings(roomKey, type){
+  const raw = lsGet('readings:' + roomKey + ':' + type, []);
+  // Defensive filter applied on *read*, not just on ingestion: this means
+  // any bad points already sitting in localStorage from before the
+  // plausibility check existed (or from a since-fixed matching edge case)
+  // stop affecting averages immediately, with no manual reset required.
+  return raw.filter(p => isPlausible(type, p[1]));
+}
+
+// Median + median-absolute-deviation based outlier rejection. More
+// resistant than a simple mean to the handful of stray points a live feed
+// inevitably produces — one bad reading among fifty no longer visibly drags
+// the headline average away from what the recent individual readings show.
+function robustAverage(values){
+  if(values.length === 0) return null;
+  if(values.length < 5) return values.reduce((a,b)=>a+b,0)/values.length; // too few points to usefully trim
+  const sorted = [...values].sort((a,b)=>a-b);
+  const median = sorted[Math.floor(sorted.length/2)];
+  const deviations = sorted.map(v => Math.abs(v-median)).sort((a,b)=>a-b);
+  const mad = deviations[Math.floor(deviations.length/2)] || 0;
+  const kept = mad === 0 ? values : values.filter(v => Math.abs(v-median) <= 5*mad);
+  const use = kept.length ? kept : values;
+  return use.reduce((a,b)=>a+b,0)/use.length;
+}
+
+function computeStats(roomKey, type){
+  const arr = getReadings(roomKey, type);
+  if(arr.length === 0) return null;
+  const now = Date.now();
+  const dayCut = now - 24*3600*1000, weekCut = now - 7*24*3600*1000, monthCut = now - 30*24*3600*1000;
+  const inWindow = cut => arr.filter(p=>p[0]>=cut);
+  const avg = pts => pts.length ? robustAverage(pts.map(p=>p[1])) : null;
+  const todayPts = inWindow(dayCut), weekPts = inWindow(weekCut), monthPts = inWindow(monthCut);
+  return {
+    latest: arr[arr.length-1][1],
+    latestTime: arr[arr.length-1][0],
+    todayAvg: avg(todayPts), todayCount: todayPts.length,
+    weekAvg: avg(weekPts), weekCount: weekPts.length,
+    monthAvg: avg(monthPts), monthCount: monthPts.length,
+    series: arr.slice(-300),
+    all: arr,
+  };
+}
+
+function saveSubmission(roomKey, kind, data){ // kind: 'physical' | 'perception'
+  const k = 'history:' + roomKey;
+  const arr = lsGet(k, []);
+  const entry = { kind, score: data.score, notes: data.notes||'', author: data.author||'', t: Date.now() };
+  arr.push(entry);
+  lsSet(k, arr);
+  cloudWriteSubmission(roomKey, entry);
+}
+
+/* ---------- 2a. Condition-assessment photos ---------- */
+// Photos the surveyor/participant attaches when logging a room or outdoor
+// cell's condition — e.g. the site photos referenced in the BLUEPRINT
+// condition-assessment pack. That pack lives in a private SharePoint folder
+// this app has no credentials for, so nothing is pre-loaded here; this is a
+// generic space for whoever runs the assessment to attach their own photos
+// (from the same shoot or a later one), stored per room/cell exactly like
+// the sensor readings and survey history above.
+//
+// Stored as downscaled JPEG data URLs in localStorage, same mechanism as
+// everything else in this file (see the comment at the top of section 2).
+// Data URLs are large relative to a browser's ~5-10MB per-origin quota, so
+// PHOTO_CAP and PHOTO_MAX_DIM below are a deliberate soft limit, not a
+// nicety — past that, localStorage.setItem starts throwing and lsSet()
+// silently drops the write (see its try/catch), so the cap keeps that from
+// happening in normal use.
+const PHOTO_CAP = 12;        // most recent photos kept per room/cell
+const PHOTO_MAX_DIM = 1280;  // longest edge, px, after downscaling
+
+function getPhotos(roomKey){ return lsGet('photos:' + roomKey, []); }
+function savePhotoRecord(roomKey, rec){
+  const arr = getPhotos(roomKey);
+  arr.unshift(rec); // newest first, so the gallery always leads with the latest assessment's photos
+  if(arr.length > PHOTO_CAP) arr.length = PHOTO_CAP;
+  lsSet('photos:' + roomKey, arr);
+  return arr;
+}
+function deletePhoto(roomKey, id){
+  const arr = getPhotos(roomKey).filter(p => p.id !== id);
+  lsSet('photos:' + roomKey, arr);
+  return arr;
+}
+
+// Reads an uploaded image file, downscales it to PHOTO_MAX_DIM on its
+// longest edge, and resolves a JPEG data URL — keeping each stored photo
+// small enough that a handful fit comfortably in localStorage's quota.
+function downscaleImageFile(file){
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error || new Error('Could not read file'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Could not decode image'));
+      img.onload = () => {
+        let width = img.naturalWidth || img.width, height = img.naturalHeight || img.height;
+        if(width > height && width > PHOTO_MAX_DIM){ height = Math.round(height * PHOTO_MAX_DIM / width); width = PHOTO_MAX_DIM; }
+        else if(height >= width && height > PHOTO_MAX_DIM){ width = Math.round(width * PHOTO_MAX_DIM / height); height = PHOTO_MAX_DIM; }
+        const c = document.createElement('canvas');
+        c.width = width; c.height = height;
+        const ctx = c.getContext('2d');
+        if(!ctx){ reject(new Error('Canvas unavailable')); return; }
+        ctx.drawImage(img, 0, 0, width, height);
+        try{ resolve(c.toDataURL('image/jpeg', 0.82)); }
+        catch(e){ reject(e); }
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+function getHistory(roomKey){ return lsGet('history:' + roomKey, []).sort((a,b)=>b.t-a.t); }
+function getLatestSubmission(roomKey, kind){
+  const h = getHistory(roomKey).filter(e => e.kind === kind);
+  return h.length ? h[0] : null;
+}
+
+/* ---------- 2b. Cloud sync (InfluxDB, via bca-influx-proxy) — every new
+   reading and submission is written straight to localStorage (fast, always
+   available) and ALSO fire-and-forget sent to the proxy if one is
+   configured, so history is durable beyond this one browser. If the proxy
+   is unreachable the point goes into a retry outbox instead of being lost.
+   Reading history back from the cloud is on-demand only (a "Load full
+   history" action per room), not continuously polled/merged. ---------- */
+function getCloudUrl(){ return (localStorage.getItem(LS_PREFIX+'cloud_url') || '').replace(/\/+$/,''); }
+function setCloudUrl(url){ localStorage.setItem(LS_PREFIX+'cloud_url', (url||'').replace(/\/+$/,'')); }
+function cloudConfigured(){ return Boolean(getCloudUrl()); }
+
+async function cloudFetch(path, body, timeoutMs){
+  const url = getCloudUrl();
+  if(!url) throw new Error('No cloud sync URL configured');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 6000);
+  try{
+    const res = await fetch(url + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), signal: controller.signal,
     });
+    if(!res.ok) throw new Error('Proxy returned ' + res.status);
+    return await res.json();
+  } finally { clearTimeout(timer); }
+}
 
-    // Hide the Cesium credit container
-    viewer._cesiumWidget._creditContainer.style.display = "none";
+async function cloudFetchGet(path, timeoutMs){
+  const url = getCloudUrl();
+  if(!url) throw new Error('No cloud sync URL configured');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 8000);
+  try{
+    const res = await fetch(url + path, { signal: controller.signal });
+    if(!res.ok) throw new Error('Proxy returned ' + res.status);
+    return await res.json();
+  } finally { clearTimeout(timer); }
+}
 
-    // Select the "Stadia Alidade Smooth Dark" base layer from the base layer picker
-    const viewModel = viewer.baseLayerPicker.viewModel;
-    const targetLayer = viewModel.imageryProviderViewModels.find(
-      model => model.name === "Stadia Alidade Smooth Dark"
-    );
+function roomMeta(roomKey){
+  const room = roomIndex.get(roomKey);
+  return room ? { roomNumber: room.roomNumber, roomName: room.roomName, floor: room.floor } : { roomNumber: roomKey, roomName: '', floor: '' };
+}
 
-    if (targetLayer) {
-      viewModel.selectedImagery = targetLayer;
+const OUTBOX_KEY = 'cloud_outbox';
+function queueOutbox(item){
+  const box = lsGet(OUTBOX_KEY, []);
+  box.push(item);
+  if(box.length > 5000) box.splice(0, box.length - 5000); // bound worst-case growth if offline for a long time
+  lsSet(OUTBOX_KEY, box);
+  updateCloudStatusUI();
+}
+
+async function cloudWriteReading(roomKey, type, value, t){
+  if(!cloudConfigured()) return;
+  const meta = roomMeta(roomKey);
+  const payload = { roomKey, roomNumber: meta.roomNumber, roomName: meta.roomName, floor: meta.floor, type, value, t: t || Date.now() };
+  try{ await cloudFetch('/api/write/reading', payload); }
+  catch(e){ queueOutbox({ kind: 'reading', payload }); }
+}
+async function cloudWriteSubmission(roomKey, entry){
+  if(!cloudConfigured()) return;
+  const meta = roomMeta(roomKey);
+  const payload = { roomKey, roomNumber: meta.roomNumber, roomName: meta.roomName, kind: entry.kind, score: entry.score, notes: entry.notes, author: entry.author, t: entry.t };
+  try{ await cloudFetch('/api/write/submission', payload); }
+  catch(e){ queueOutbox({ kind: 'submission', payload }); }
+}
+
+let outboxFlushInFlight = false;
+async function flushOutbox(){
+  if(outboxFlushInFlight || !cloudConfigured()) return;
+  const box = lsGet(OUTBOX_KEY, []);
+  if(box.length === 0) return;
+  outboxFlushInFlight = true;
+  try{
+    const readings = box.filter(i => i.kind === 'reading').map(i => i.payload);
+    const submissions = box.filter(i => i.kind === 'submission').map(i => i.payload);
+    await cloudFetch('/api/write/batch', { readings, submissions });
+    lsSet(OUTBOX_KEY, []); // whole batch succeeded — proxy validates each point itself
+  }catch(e){
+    // leave the outbox as-is, we'll retry on the next timer tick
+  }finally{
+    outboxFlushInFlight = false;
+    updateCloudStatusUI();
+  }
+}
+setInterval(flushOutbox, 30000);
+
+// On-demand pull: merges cloud history into local storage for one room+type
+// (or one room's submissions) so it flows through the exact same stats/
+// chart/history code as locally-collected data, deduped by timestamp.
+async function loadCloudReadings(roomKey, type){
+  const points = (await cloudFetch('/api/query/readings', { roomKey, type, sinceMs: Date.now() - READING_MAX_AGE_MS })).points || [];
+  const existing = lsGet('readings:' + roomKey + ':' + type, []);
+  const seen = new Set(existing.map(p => p[0]+':'+p[1]));
+  let added = 0;
+  points.forEach(p => { const key = p[0]+':'+p[1]; if(!seen.has(key)){ existing.push(p); seen.add(key); added++; } });
+  existing.sort((a,b)=>a[0]-b[0]);
+  lsSet('readings:' + roomKey + ':' + type, existing);
+  return added;
+}
+async function loadCloudSubmissions(roomKey){
+  const submissions = (await cloudFetch('/api/query/submissions', { roomKey })).submissions || [];
+  const existing = lsGet('history:' + roomKey, []);
+  const seen = new Set(existing.map(e => e.kind+':'+e.t));
+  let added = 0;
+  submissions.forEach(s => { const key = s.kind+':'+s.t; if(!seen.has(key)){ existing.push(s); seen.add(key); added++; } });
+  lsSet('history:' + roomKey, existing);
+  return added;
+}
+
+// Building-wide submission list for the "Survey feed" panel. Pulls from
+// InfluxDB when cloud sync is configured (the durable, shared store);
+// otherwise falls back to aggregating whatever's in this browser's
+// localStorage, so the panel still works — just scoped to this device —
+// before a backend is set up.
+async function fetchAllCloudSubmissions(limit){
+  return (await cloudFetchGet('/api/query/all-submissions?limit=' + (limit || 500))).submissions || [];
+}
+function getAllLocalSubmissions(){
+  const all = [];
+  orderedRoomKeys.forEach(roomKey => {
+    const room = roomIndex.get(roomKey);
+    getHistory(roomKey).forEach(e => all.push({ ...e, roomKey, roomNumber: room.roomNumber, roomName: room.roomName }));
+  });
+  all.sort((a,b) => b.t - a.t);
+  return all;
+}
+
+function updateCloudStatusUI(){
+  const dot = document.getElementById('cloudDot'), label = document.getElementById('cloudLabel');
+  if(!dot) return;
+  const box = lsGet(OUTBOX_KEY, []);
+  if(!cloudConfigured()){ dot.className = 'dot'; label.textContent = 'Cloud sync'; return; }
+  if(box.length > 0){ dot.className = 'dot connecting'; label.textContent = box.length + ' queued'; return; }
+  dot.className = 'dot connected'; label.textContent = 'Cloud sync on';
+}
+
+/* ---------- 3. BCA scoring ---------- */
+// Comfort-band assumptions (documented): ideal indoor temp ~22°C; CO2 bands
+// follow typical indoor-air-quality guidance. No energy/heat-meter MQTT
+// addresses were available in the sensor list for this pilot, so an
+// operational-GHG sub-score isn't computed yet — temperature + CO2 stand in
+// as the environmental indicators we do have live data for.
+function tempScore(c){ const d = Math.abs(c-22); if(d<=1.5) return 1; if(d<=3) return 2; if(d<=5) return 3; if(d<=8) return 4; return 5; }
+function co2Score(ppm){ if(ppm<=800) return 1; if(ppm<=1000) return 2; if(ppm<=1200) return 3; if(ppm<=1600) return 4; return 5; }
+
+function environmentalScore(roomKey){
+  const room = roomIndex.get(roomKey);
+  if(!room) return null;
+  const parts = [];
+  if(room.types.has('TPS')){ const s = computeStats(roomKey,'TPS'); if(s) parts.push(tempScore(s.latest)); }
+  if(room.types.has('CDS')){ const s = computeStats(roomKey,'CDS'); if(s) parts.push(co2Score(s.latest)); }
+  if(parts.length === 0) return null;
+  return Math.round(parts.reduce((a,b)=>a+b,0)/parts.length);
+}
+function physicalScore(roomKey){ const s = getLatestSubmission(roomKey,'physical'); return s ? s.score : null; }
+function perceptionScore(roomKey){ const s = getLatestSubmission(roomKey,'perception'); return s ? s.score : null; }
+function comfortScore(roomKey){ const s = getLatestSubmission(roomKey,'comfort'); return s ? s.score : null; }
+const KIND_LABELS = { physical:'🛠️ Physical', perception:'🙋 Perception', comfort:'🛋️ Comfort' };
+function kindLabel(k){ return KIND_LABELS[k] || k; }
+
+function totalBcaScore(roomKey){
+  const p = physicalScore(roomKey), e = environmentalScore(roomKey), u = perceptionScore(roomKey), cm = comfortScore(roomKey);
+  const present = [p,e,u,cm].filter(x => x !== null);
+  const total = present.reduce((a,b)=>a+b,0);
+  return { physical:p, environmental:e, perception:u, comfort:cm, total, complete: present.length===4, missing: present.length<4 };
+}
+function categoryForTotal(total, complete){
+  if(!complete) return { label:'Incomplete — awaiting data', color:'var(--text-faint)' };
+  // Four components, 4-20 total. Bands as specified: 4-8 no action,
+  // 8-16 minor repairs, 16-20 deep renovation. The stated ranges share their
+  // endpoints, so ties resolve to the milder band: <=8 no action, 9-16
+  // minor repairs, >=17 deep renovation.
+  if(total >= 17) return { label:'Deep renovation required', color:'var(--s5)' };
+  if(total >= 9) return { label:'Minor repairs recommended', color:'var(--s3)' };
+  return { label:'No action required', color:'var(--s1)' };
+}
+const SCORE_COLORS = { 1:'var(--s1)', 2:'var(--s2)', 3:'var(--s3)', 4:'var(--s4)', 5:'var(--s5)' };
+const SCORE_LABELS = { 1:'Very good', 2:'Good', 3:'Fair', 4:'Bad', 5:'Very bad' };
+function scoreChipHtml(score){
+  if(score === null || score === undefined) return `<span class="score-chip na">–</span>`;
+  return `<span class="score-chip" style="background:${SCORE_COLORS[score]}">${score}</span>`;
+}
+
+/* ============================================================================
+   4. Room list panel (left) — sorted by floor / room number, same ordering
+   as the standalone sensor dashboard, now showing each room's live BCA badge.
+============================================================================ */
+const roomListBody = document.getElementById('roomListBody');
+let selectedRoomKey = null;
+
+function renderRoomList(filterText){
+  roomListBody.innerHTML = '';
+  const filter = (filterText||'').toLowerCase().trim();
+  let currentFloor = null;
+  orderedRoomKeys.forEach(key => {
+    const room = roomIndex.get(key);
+    if(filter && !(room.roomNumber.toLowerCase().includes(filter) || room.roomName.toLowerCase().includes(filter))) return;
+    if(room.floor !== currentFloor){
+      currentFloor = room.floor;
+      const h = document.createElement('div');
+      h.className = 'rl-floor-title';
+      h.textContent = currentFloor;
+      roomListBody.appendChild(h);
     }
+    const row = document.createElement('div');
+    row.className = 'rl-room' + (key===selectedRoomKey ? ' selected' : '');
+    const { total, complete } = totalBcaScore(key);
+    const cat = categoryForTotal(total, complete);
+    row.innerHTML = `<span class="rl-badge" style="background:${complete?cat.color:'var(--text-faint)'}"></span>
+      <span class="rl-name">${room.roomName}</span><span class="rl-num">${room.roomNumber}</span>
+      <span class="rl-score">${complete? total : '–'}</span>`;
+    row.addEventListener('click', () => selectRoom(key, 'list'));
+    roomListBody.appendChild(row);
+  });
+}
+document.getElementById('rlSearch').addEventListener('input', e => renderRoomList(e.target.value));
+document.getElementById('rlToggle').addEventListener('click', () => {
+  const p = document.getElementById('roomListPanel');
+  p.classList.toggle('collapsed');
+  document.getElementById('rlToggle').textContent = p.classList.contains('collapsed') ? '⟩' : '⟨';
+});
 
-    // Load the 3D Tileset from Cesium ion using the asset ID
-    try {
-      const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(5062129);
-      viewer.scene.primitives.add(tileset);
-      await viewer.zoomTo(tileset);
+/* ============================================================================
+   5. Room detail panel (right) — BCA breakdown, assessment forms, per-room
+   timeline with Latest / Today / Week / Month averages, and submission history.
+============================================================================ */
+const roomPanel = document.getElementById('roomPanel');
+const roomPanelBody = document.getElementById('roomPanelBody');
+let activeMetric = null;
+let chartMode = 'latest'; // 'latest' | 'weekly' | 'monthly'
+let chartRedrawTimer = null;
 
-      // Apply the default style if it exists
-      const extras = tileset.asset.extras;
-      if (
-        Cesium.defined(extras) &&
-        Cesium.defined(extras.ion) &&
-        Cesium.defined(extras.ion.defaultStyle)
-      ) {
-        tileset.style = new Cesium.Cesium3DTileStyle(extras.ion.defaultStyle);
+function selectRoom(roomKey, source){
+  selectedRoomKey = roomKey;
+  const room = roomIndex.get(roomKey);
+  if(!room) return;
+  renderRoomList(document.getElementById('rlSearch').value);
+  document.getElementById('rpEyebrow').textContent = room.floor;
+  document.getElementById('rpTitle').textContent = room.roomName;
+  document.getElementById('rpSub').textContent = 'Room ' + room.roomNumber + ' · ' + [...room.types].map(t=>typeMeta(t).label).join(', ');
+  roomPanel.classList.add('show');
+  activeMetric = [...room.types][0] || null;
+  renderRoomPanelBody(roomKey);
+  // Bidirectional link: selecting a room from the list highlights its
+  // matching 3D geometry, exactly as clicking that geometry would select
+  // the room here. Safe to call even before any tiles have loaded — it
+  // just has nothing to highlight yet, and will catch up automatically as
+  // tiles for this room stream in (see registerTileFeatures).
+  if(typeof applyRoomHighlight === 'function') applyRoomHighlight(roomKey);
+  // Transparent auto-sync: if a cloud backend is configured, pull this
+  // room's full survey and sensor history in the background as soon as
+  // it's opened, no manual "load" click required — the panel already
+  // shows local data immediately, and silently re-renders once the fuller
+  // cloud history has merged in.
+  syncRoomFromCloud(roomKey);
+}
+function syncRoomFromCloud(roomKey){
+  if(!cloudConfigured()) return;
+  loadCloudSubmissions(roomKey).then(added => {
+    if(added > 0 && selectedRoomKey === roomKey) renderHistory(roomKey);
+  }).catch(() => {});
+  if(activeMetric){
+    loadCloudReadings(roomKey, activeMetric).then(added => {
+      if(added > 0 && selectedRoomKey === roomKey) renderChartAndStats(roomKey);
+    }).catch(() => {});
+  }
+}
+document.getElementById('rpClose').addEventListener('click', () => {
+  if(typeof deselectAll === 'function') deselectAll();
+  else { roomPanel.classList.remove('show'); selectedRoomKey = null; renderRoomList(document.getElementById('rlSearch').value); }
+});
+
+function renderRoomPanelBody(roomKey){
+  const room = roomIndex.get(roomKey);
+  const b = totalBcaScore(roomKey);
+  const cat = categoryForTotal(b.total, b.complete);
+
+  const presentCount = [b.physical,b.environmental,b.perception,b.comfort].filter(x=>x!==null).length;
+  roomPanelBody.innerHTML = `
+    <div class="bca-total">
+      <div class="num" style="color:${b.complete?cat.color:'var(--text-faint)'}">${b.complete? b.total : '–'}<span style="font-size:12px;color:var(--text-faint)">/20</span></div>
+      <div class="meta">
+        <div class="label">Cumulative BCA score</div>
+        <div class="category" style="color:${cat.color}">${cat.label}</div>
+        ${!b.complete && presentCount>0 ? `<div class="env-note" style="margin-top:3px">Partial total so far: ${b.total} from ${presentCount}/4 components — a decision category needs all four.</div>` : ''}
+      </div>
+    </div>
+
+    <div class="bca-row"><div class="icon">🛠️</div><div class="name">Physical condition<div class="sub">Expert surveyor assessment</div></div>${scoreChipHtml(b.physical)}</div>
+    <div class="bca-row"><div class="icon">🌡️</div><div class="name">Environmental condition<div class="sub">Live sensor reading (auto)</div></div>${scoreChipHtml(b.environmental)}</div>
+    <div class="bca-row"><div class="icon">🙋</div><div class="name">User perception<div class="sub">Participant rating</div></div>${scoreChipHtml(b.perception)}</div>
+    <div class="bca-row"><div class="icon">🛋️</div><div class="name">User comfort<div class="sub">Participant comfort survey</div></div>${scoreChipHtml(b.comfort)}</div>
+    ${room.types.has('TPS')||room.types.has('CDS') ? '' : '<div class="env-note">This room isn\'t on the live sensor list, so the Environmental score can\'t be computed automatically here.</div>'}
+
+    <div class="section-title">Log a survey / rating</div>
+    <div class="assess-form">
+      <div class="row"><select id="formKind"><option value="perception">User perception (participant)</option><option value="comfort">User comfort (participant)</option><option value="physical">Physical condition (expert surveyor)</option></select></div>
+      <div class="row"><select id="formScore">
+        <option value="1">1 — Very good</option><option value="2">2 — Good</option><option value="3" selected>3 — Fair</option>
+        <option value="4">4 — Bad</option><option value="5">5 — Very bad</option>
+      </select></div>
+      <div class="row"><input type="text" id="formAuthor" placeholder="Name or ID (optional)" /></div>
+      <div class="row"><textarea id="formNotes" placeholder="Notes — what did you observe?"></textarea></div>
+      <button class="btn" id="formSubmit">Save assessment</button>
+      <div class="meta">Stored in this browser and timestamped — visible in the log below.</div>
+    </div>
+
+    ${(room.types.has('TPS')||room.types.has('CDS')||room.types.has('LMS')||room.types.has('HMS')) ? `
+    <div class="section-title">Sensor timeline
+      <button class="cloud-load-btn" id="cloudLoadReadingsBtn" title="Fetch this room's full history from InfluxDB and merge it in">☁ Load full history</button>
+    </div>
+    <div class="metric-tabs" id="metricTabs"></div>
+    <div class="mode-tabs" id="modeTabs">
+      <button class="mode-tab" data-mode="latest">Latest</button>
+      <button class="mode-tab" data-mode="weekly">Weekly</button>
+      <button class="mode-tab" data-mode="monthly">Monthly</button>
+    </div>
+    <div id="multiDeviceNote"></div>
+    <div class="chart-wrap">
+      <canvas id="roomChart"></canvas>
+      <div id="chartTooltip" class="chart-tooltip"></div>
+    </div>
+    <div id="chartAxisLabels" class="chart-axis-labels"></div>
+    <div class="stat-row" id="statRow"></div>
+    <div id="cloudLoadStatus" class="env-note"></div>
+    ` : ''}
+
+    <div class="section-title">Assessment history
+      <button class="cloud-load-btn" id="cloudLoadHistoryBtn" title="Fetch this room's full survey history from InfluxDB and merge it in">☁ Load full history</button>
+    </div>
+    <div class="history-list" id="historyList"></div>
+
+    <div class="section-title">Condition photos
+      <label class="cloud-load-btn" id="photoUploadLabel" style="cursor:pointer;">+ Add photo<input type="file" id="photoUpload" accept="image/*" multiple style="display:none;" /></label>
+    </div>
+    <div class="env-note">Photos from the latest condition assessment of this ${room.outdoor?'cell':'room'}. This demo can't reach a private photo library automatically — attach your own from the assessment shoot and they're kept here, same as the survey log above.</div>
+    <div class="photo-gallery" id="photoGallery"></div>
+  `;
+
+  // metric tabs
+  const tabs = document.getElementById('metricTabs');
+  if(tabs){
+    [...room.types].forEach(t => {
+      const meta = typeMeta(t);
+      const btn = document.createElement('button');
+      btn.className = 'metric-tab' + (t===activeMetric?' active':'');
+      btn.textContent = meta.icon + ' ' + meta.label;
+      btn.addEventListener('click', () => { activeMetric = t; renderRoomPanelBody(roomKey); syncRoomFromCloud(roomKey); });
+      tabs.appendChild(btn);
+    });
+  }
+
+  // chart mode tabs (Latest / Weekly / Monthly)
+  const modeTabs = document.getElementById('modeTabs');
+  if(modeTabs){
+    modeTabs.querySelectorAll('.mode-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.mode === chartMode);
+      btn.addEventListener('click', () => { chartMode = btn.dataset.mode; renderRoomPanelBody(roomKey); });
+    });
+  }
+
+  // If more than one physical device feeds the active metric's tile, say so —
+  // a room average blending two sensors is expected to read differently
+  // from whichever single device's message happened to arrive last.
+  const noteEl = document.getElementById('multiDeviceNote');
+  if(noteEl && activeMetric){
+    const contributing = room.devices.filter(d => d.types.includes(activeMetric));
+    const uniqueDevices = [...new Set(contributing.map(d=>d.device))];
+    noteEl.innerHTML = uniqueDevices.length > 1
+      ? `<div class="env-note">Combines ${uniqueDevices.length} sensors in this room: ${uniqueDevices.map(escapeHtml).join(', ')}. The average blends all of them, so it won't always match a single latest reading.</div>`
+      : '';
+  }
+
+  // Wire up interactive controls before any rendering that could throw
+  // (chart drawing, history formatting) — a rendering glitch must never
+  // leave the save button disconnected.
+  document.getElementById('formSubmit').addEventListener('click', () => {
+    const kind = document.getElementById('formKind').value;
+    const score = parseInt(document.getElementById('formScore').value, 10);
+    const author = document.getElementById('formAuthor').value;
+    const notes = document.getElementById('formNotes').value;
+    saveSubmission(roomKey, kind, { score, author, notes });
+    renderRoomPanelBody(roomKey);
+    renderRoomList(document.getElementById('rlSearch').value);
+  });
+
+  const cloudLoadReadingsBtn = document.getElementById('cloudLoadReadingsBtn');
+  if(cloudLoadReadingsBtn){
+    if(!cloudConfigured()) cloudLoadReadingsBtn.disabled = true;
+    cloudLoadReadingsBtn.addEventListener('click', async () => {
+      const statusEl = document.getElementById('cloudLoadStatus');
+      if(!cloudConfigured()){ statusEl.textContent = 'Cloud sync isn\'t configured — set a proxy URL from the "Cloud sync" button in the top bar.'; return; }
+      cloudLoadReadingsBtn.disabled = true;
+      statusEl.textContent = 'Loading history from InfluxDB…';
+      try{
+        const added = await loadCloudReadings(roomKey, activeMetric);
+        statusEl.textContent = added > 0 ? `Merged ${added} historical reading${added===1?'':'s'} from the cloud.` : 'Already up to date with the cloud.';
+        renderChartAndStats(roomKey);
+      }catch(err){
+        statusEl.textContent = 'Could not load cloud history: ' + (err && err.message ? err.message : err);
+      }finally{
+        cloudLoadReadingsBtn.disabled = !cloudConfigured();
       }
-    } catch (error) {
-      console.log(error);
+    });
+  }
+
+  const cloudLoadHistoryBtn = document.getElementById('cloudLoadHistoryBtn');
+  if(cloudLoadHistoryBtn){
+    if(!cloudConfigured()) cloudLoadHistoryBtn.disabled = true;
+    cloudLoadHistoryBtn.addEventListener('click', async () => {
+      cloudLoadHistoryBtn.disabled = true;
+      const list = document.getElementById('historyList');
+      const prevHtml = list.innerHTML;
+      list.innerHTML = '<div class="no-sensor-note">Loading from InfluxDB…</div>';
+      try{
+        await loadCloudSubmissions(roomKey);
+        renderHistory(roomKey);
+      }catch(err){
+        list.innerHTML = prevHtml;
+        alert('Could not load cloud history: ' + (err && err.message ? err.message : err));
+      }finally{
+        cloudLoadHistoryBtn.disabled = !cloudConfigured();
+      }
+    });
+  }
+
+  const photoUpload = document.getElementById('photoUpload');
+  if(photoUpload){
+    photoUpload.addEventListener('change', async () => {
+      const files = [...photoUpload.files];
+      if(files.length === 0) return;
+      const label = document.getElementById('photoUploadLabel');
+      const prevText = label.firstChild.textContent;
+      label.firstChild.textContent = 'Adding…';
+      for(const file of files){
+        try{
+          const dataUrl = await downscaleImageFile(file);
+          savePhotoRecord(roomKey, { id: 't'+Date.now()+Math.random().toString(16).slice(2,6), dataUrl, caption: file.name || '', t: Date.now() });
+        }catch(e){
+          console.error('Photo add failed', e);
+          alert('Could not add ' + (file.name||'that photo') + ': ' + (e && e.message ? e.message : e));
+        }
+      }
+      label.firstChild.textContent = prevText;
+      photoUpload.value = '';
+      renderPhotoGallery(roomKey);
+    });
+  }
+
+  try{ renderChartAndStats(roomKey); }catch(e){ console.error('Chart render failed', e); }
+  try{ renderHistory(roomKey); }catch(e){ console.error('History render failed', e); }
+  try{ renderPhotoGallery(roomKey); }catch(e){ console.error('Photo gallery render failed', e); }
+}
+
+function renderPhotoGallery(roomKey){
+  const gallery = document.getElementById('photoGallery');
+  if(!gallery) return;
+  const photos = getPhotos(roomKey);
+  if(photos.length === 0){ gallery.innerHTML = '<div class="no-sensor-note">No photos attached yet.</div>'; return; }
+  gallery.innerHTML = photos.map(p => `
+    <div class="photo-thumb" data-id="${escapeHtml(p.id)}">
+      <img src="${p.dataUrl}" alt="${escapeHtml(p.caption||'Condition photo')}" />
+      <button class="photo-del" data-id="${escapeHtml(p.id)}" title="Remove photo">✕</button>
+    </div>`).join('');
+  gallery.querySelectorAll('.photo-thumb img').forEach(img => {
+    img.addEventListener('click', () => openPhotoLightbox(img.src));
+  });
+  gallery.querySelectorAll('.photo-del').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deletePhoto(roomKey, btn.dataset.id);
+      renderPhotoGallery(roomKey);
+    });
+  });
+}
+
+function openPhotoLightbox(src){
+  let box = document.getElementById('photoLightbox');
+  if(!box){
+    box = document.createElement('div');
+    box.id = 'photoLightbox';
+    box.className = 'photo-lightbox';
+    box.innerHTML = '<img id="photoLightboxImg" />';
+    box.addEventListener('click', () => box.classList.remove('show'));
+    document.body.appendChild(box);
+  }
+  document.getElementById('photoLightboxImg').src = src;
+  box.classList.add('show');
+}
+
+// Groups raw [t,v] points into fixed-width time buckets and returns one
+// summary per bucket: {t: bucket start, avg, min, max, count}. Used for the
+// Weekly/Monthly chart modes so the chart shows the same robust-averaged
+// trend as the headline stat numbers, instead of a raw point cloud that's
+// hard to read over a long time span.
+function bucketize(points, bucketMs, bucketCount, endTime){
+  const buckets = [];
+  for(let i=bucketCount-1; i>=0; i--){
+    const start = endTime - (i+1)*bucketMs, end = endTime - i*bucketMs;
+    const inBucket = points.filter(p => p[0]>=start && p[0]<end).map(p=>p[1]);
+    buckets.push({
+      t: start,
+      avg: inBucket.length ? robustAverage(inBucket) : null,
+      min: inBucket.length ? Math.min(...inBucket) : null,
+      max: inBucket.length ? Math.max(...inBucket) : null,
+      count: inBucket.length,
+    });
+  }
+  return buckets;
+}
+
+function renderChartAndStats(roomKey){
+  const canvas = document.getElementById('roomChart');
+  const statRow = document.getElementById('statRow');
+  const axisLabels = document.getElementById('chartAxisLabels');
+  const tooltip = document.getElementById('chartTooltip');
+  if(!canvas || !activeMetric) return;
+  const stats = computeStats(roomKey, activeMetric);
+  const meta = typeMeta(activeMetric);
+  const ctx = canvas.getContext('2d');
+  if(!ctx) return; // canvas unavailable in this environment
+  const dpr = devicePixelRatio || 1;
+  const w = canvas.width = canvas.clientWidth * dpr;
+  const h = canvas.height = canvas.clientHeight * dpr;
+  ctx.clearRect(0,0,w,h);
+  if(axisLabels) axisLabels.innerHTML = '';
+  if(tooltip) tooltip.style.display = 'none';
+
+  const fmt = v => v===null||v===undefined ? '–' : (Math.round(v*10)/10) + (meta.unit?(' '+meta.unit):'');
+  const countLabel = (label, n) => n ? `${label} <span class="stat-n">(n=${n})</span>` : label;
+  const leftPad = 40*dpr; // reserved for Y-axis value labels so bars/lines are readable against a real scale
+
+  function drawYAxisLabels(min, max){
+    ctx.font = (10*dpr)+'px "IBM Plex Mono",monospace';
+    ctx.fillStyle = 'rgba(255,255,255,0.4)';
+    ctx.textAlign = 'left';
+    ctx.fillText(fmt(max), 4*dpr, 11*dpr);
+    ctx.fillText(fmt(min), 4*dpr, h-4*dpr);
+  }
+
+  function emptyState(msg){
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.font = (12*dpr)+'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(msg, w/2, h/2);
+  }
+
+  if(!stats || stats.series.length === 0){
+    emptyState('No plausible readings collected yet for ' + meta.label.toLowerCase());
+    statRow.innerHTML = ['Latest','Today avg','Week avg','Month avg'].map(l=>`<div class="stat-card"><div class="v">–</div><div class="l">${l}</div></div>`).join('');
+    return;
+  }
+
+  // gridlines across the plot area only (not under the axis labels)
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 1;
+  for(let i=0;i<=3;i++){ const y=(h/3)*i; ctx.beginPath(); ctx.moveTo(leftPad,y); ctx.lineTo(w,y); ctx.stroke(); }
+
+  function showTooltip(clientX, clientY, lines){
+    if(!tooltip) return;
+    const rect = canvas.getBoundingClientRect();
+    tooltip.innerHTML = lines;
+    tooltip.style.left = (clientX - rect.left) + 'px';
+    tooltip.style.top = (clientY - rect.top) + 'px';
+    tooltip.style.display = 'block';
+  }
+
+  if(chartMode === 'latest'){
+    if(stats.series.length < 2){
+      emptyState('Not enough recent readings yet to draw a line');
+    }else{
+      const vals = stats.series.map(p=>p[1]);
+      const min = Math.min(...vals), max = Math.max(...vals), range = (max-min)||1;
+      drawYAxisLabels(min, max);
+      const plotW = w - leftPad;
+      const points = stats.series.map((p,i) => ({
+        x: leftPad + (i/(stats.series.length-1))*plotW,
+        y: h - ((p[1]-min)/range)*(h*0.78) - (h*0.1),
+        value: p[1], time: p[0],
+      }));
+      ctx.beginPath(); ctx.lineWidth = 1.8*dpr; ctx.strokeStyle = meta.color;
+      points.forEach((p,i) => { if(i===0) ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y); });
+      ctx.stroke();
+      // mark the latest point so "what am I looking at" is unambiguous
+      const lastP = points[points.length-1];
+      ctx.beginPath(); ctx.fillStyle = meta.color; ctx.arc(lastP.x, lastP.y, 2.5*dpr, 0, Math.PI*2); ctx.fill();
+
+      canvas.onmousemove = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const cx = (e.clientX-rect.left) * (canvas.width/rect.width);
+        let nearest = points[0], bestDist = Infinity;
+        points.forEach(p => { const d = Math.abs(p.x-cx); if(d<bestDist){ bestDist=d; nearest=p; } });
+        showTooltip(e.clientX, e.clientY, `<span class="tt-v">${fmt(nearest.value)}</span><br/><span class="tt-l">${new Date(nearest.time).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'})}</span>`);
+      };
+      canvas.onmouseleave = () => { tooltip.style.display = 'none'; };
+    }
+    if(axisLabels){
+      const first = stats.series[0], last = stats.series[stats.series.length-1];
+      axisLabels.innerHTML = `<span>${new Date(first[0]).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'})}</span><span>${new Date(last[0]).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'})}</span>`;
+    }
+  } else {
+    // Weekly = 7 daily buckets, Monthly = 30 daily buckets — both drawn as
+    // bars of the robust daily average, so a long time span stays readable
+    // and matches the same averaging method as the stat cards below.
+    const bucketCount = chartMode === 'weekly' ? 7 : 30;
+    const buckets = bucketize(stats.all, 24*3600*1000, bucketCount, Date.now());
+    const withData = buckets.filter(b => b.avg !== null);
+    const bars = [];
+    if(withData.length === 0){
+      emptyState('No readings in this time range yet');
+    }else{
+      const avgs = withData.map(b=>b.avg);
+      const min = Math.min(...avgs), max = Math.max(...avgs), range = (max-min)||1;
+      drawYAxisLabels(min, max);
+      const plotW = w - leftPad;
+      const barW = plotW / buckets.length;
+      const showBarLabels = chartMode === 'weekly'; // 7 bars fit; 30 would overlap
+      buckets.forEach((b,i) => {
+        const x = leftPad + i*barW + barW*0.15;
+        if(b.avg === null){
+          // make "no data that day" visually distinct from a real low reading
+          ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.setLineDash([2*dpr,2*dpr]);
+          ctx.beginPath(); ctx.moveTo(x, h-6*dpr); ctx.lineTo(x+barW*0.7, h-6*dpr); ctx.stroke();
+          ctx.setLineDash([]);
+          return;
+        }
+        const barH = ((b.avg-min)/range) * (h*0.68) + (h*0.08);
+        ctx.fillStyle = meta.color;
+        ctx.globalAlpha = 0.3 + 0.55*Math.min(1, b.count/5); // more readings that day = more solid, so sparse bars read as "less certain"
+        ctx.fillRect(x, h-barH, barW*0.7, barH);
+        ctx.globalAlpha = 1;
+        if(showBarLabels){
+          ctx.font = (9.5*dpr)+'px "IBM Plex Mono",monospace';
+          ctx.fillStyle = 'rgba(255,255,255,0.55)';
+          ctx.textAlign = 'center';
+          ctx.fillText(Math.round(b.avg*10)/10, x+barW*0.35, h-barH-4*dpr);
+        }
+        bars.push({ x, w: barW*0.7, avg: b.avg, count: b.count, t: b.t });
+      });
+    }
+    if(bars.length){
+      canvas.onmousemove = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const cx = (e.clientX-rect.left) * (canvas.width/rect.width);
+        const hit = bars.find(b => cx >= b.x && cx <= b.x+b.w);
+        if(!hit){ tooltip.style.display = 'none'; return; }
+        const dateStr = new Date(hit.t).toLocaleDateString([], {weekday: chartMode==='weekly'?'short':undefined, month:'short', day:'numeric'});
+        showTooltip(e.clientX, e.clientY, `<span class="tt-v">${fmt(hit.avg)}</span> <span class="tt-l">avg</span><br/><span class="tt-l">${dateStr} · ${hit.count} reading${hit.count===1?'':'s'}</span>`);
+      };
+      canvas.onmouseleave = () => { tooltip.style.display = 'none'; };
+    }
+    if(axisLabels && buckets.length){
+      const first = buckets[0], last = buckets[buckets.length-1];
+      const dfmt = t => new Date(t).toLocaleDateString([], {month:'short', day:'numeric'});
+      axisLabels.innerHTML = `<span>${dfmt(first.t)}</span><span>${dfmt(last.t)}</span>`;
+    }
+  }
+
+  statRow.innerHTML = `
+    <div class="stat-card"><div class="v">${fmt(stats.latest)}</div><div class="l">Latest</div></div>
+    <div class="stat-card"><div class="v">${fmt(stats.todayAvg)}</div><div class="l">${countLabel('Today avg', stats.todayCount)}</div></div>
+    <div class="stat-card"><div class="v">${fmt(stats.weekAvg)}</div><div class="l">${countLabel('Week avg', stats.weekCount)}</div></div>
+    <div class="stat-card"><div class="v">${fmt(stats.monthAvg)}</div><div class="l">${countLabel('Month avg', stats.monthCount)}</div></div>
+  `;
+}
+
+function renderHistory(roomKey){
+  const list = document.getElementById('historyList');
+  const hist = getHistory(roomKey);
+  if(hist.length === 0){ list.innerHTML = '<div class="no-sensor-note">No surveys logged yet for this room.</div>'; return; }
+  list.innerHTML = hist.slice(0,25).map(e => `
+    <div class="history-entry">
+      <div class="h-top"><span>${kindLabel(e.kind)} ${scoreChipHtml(e.score)} ${SCORE_LABELS[e.score]}</span><span>${new Date(e.t).toLocaleString()}</span></div>
+      ${e.notes ? `<div class="h-notes">${escapeHtml(e.notes)}${e.author? ' — '+escapeHtml(e.author):''}</div>` : (e.author? `<div class="h-notes">— ${escapeHtml(e.author)}</div>`:'')}
+    </div>`).join('');
+}
+function escapeHtml(s){ return (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+/* ============================================================================
+   6. MQTT connection — same broker/topic settings as the standalone
+   dashboard, feeding readings into local storage instead of a flat card grid.
+============================================================================ */
+let mqttClient = null;
+const mqttBtn = document.getElementById('mqttBtn');
+const mqttDot = document.getElementById('mqttDot');
+const mqttLabel = document.getElementById('mqttLabel');
+
+function setMqttStatus(state, text){ mqttDot.className = 'dot ' + state; mqttLabel.textContent = text; }
+
+function connectMqtt(){
+  setMqttStatus('connecting', 'Connecting…');
+  let client;
+  try{
+    client = mqtt.connect('wss://mqtt-live.cetools.org:8081/mqtt', {
+      clientId: 'bca_app_' + Math.random().toString(16).slice(2,10),
+      reconnectPeriod: 4000, connectTimeout: 8000,
+    });
+  }catch(e){ setMqttStatus('error','Connection failed'); return; }
+  mqttClient = client;
+  client.on('connect', () => {
+    setMqttStatus('connected', 'Sensors live');
+    mqttBtn.classList.add('active');
+    client.subscribe('#', { qos:0 });
+  });
+  client.on('reconnect', () => setMqttStatus('connecting','Reconnecting…'));
+  client.on('error', () => setMqttStatus('error','Sensor link error — check console'));
+  client.on('close', () => { if(mqttLabel.textContent !== 'Sensor link error — check console') setMqttStatus('','Sensors offline'); });
+  client.on('message', (topic, payloadBuf) => handleMqttMessage(topic, payloadBuf.toString()));
+}
+function disconnectMqtt(){ if(mqttClient){ mqttClient.end(true); mqttClient=null; } mqttBtn.classList.remove('active'); setMqttStatus('','Sensors offline'); }
+mqttBtn.addEventListener('click', () => { (mqttClient && mqttClient.connected) ? disconnectMqtt() : connectMqtt(); });
+
+function tryParseNumber(payload){
+  const trimmed = payload.trim();
+  const n = parseFloat(trimmed);
+  if(!isNaN(n) && /^-?[\d.]+$/.test(trimmed)) return n;
+  try{
+    const obj = JSON.parse(payload);
+    if(typeof obj === 'number') return obj;
+    if(obj && typeof obj === 'object'){
+      // Specific metric names checked before generic ones — a payload with
+      // both e.g. "value" (a raw/unscaled reading) and "temperature" (the
+      // properly converted one) should use the specific field, not
+      // whichever happened to be listed first.
+      for(const key of ['temperature','temp','humidity','co2','lux','value_c','level','reading','value']) if(typeof obj[key]==='number') return obj[key];
+    }
+  }catch(e){}
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Live feed — records every MQTT message this app receives, whether or not
+// it matched a room, and why a value was accepted/discarded. This is the
+// tool for answering "is a skewed number coming from the sensor itself, or
+// from something in this app's processing?": watch a room here as messages
+// arrive and compare the raw payload to what ends up stored.
+// ---------------------------------------------------------------------------
+const LIVE_FEED_CAP = 500;
+const liveFeedBuffer = []; // newest last; rendered newest-first
+let liveFeedPaused = false;
+let liveFeedRenderTimer = null;
+
+function logLiveFeed(entry){
+  entry.t = Date.now();
+  liveFeedBuffer.push(entry);
+  if(liveFeedBuffer.length > LIVE_FEED_CAP) liveFeedBuffer.shift();
+  const modal = document.getElementById('liveFeedModal');
+  if(!liveFeedPaused && modal && modal.classList.contains('show')){
+    clearTimeout(liveFeedRenderTimer);
+    liveFeedRenderTimer = setTimeout(renderLiveFeed, 200); // throttle DOM churn on a busy feed
+  }
+  const countEl = document.getElementById('liveFeedCount');
+  if(countEl) countEl.textContent = liveFeedBuffer.length;
+}
+
+function handleMqttMessage(topic, payload){
+  const match = matchTopic(topic);
+  if(!match){
+    logLiveFeed({ topic, payload, status: 'unmatched' });
+    return;
+  }
+  const roomKey = match.roomNumber + '||' + match.roomName;
+  const room = roomIndex.get(roomKey);
+  if(!room){
+    logLiveFeed({ topic, payload, status: 'unmatched' });
+    return;
+  }
+
+  let handledMulti = false;
+  try{
+    const obj = JSON.parse(payload);
+    if(obj && typeof obj === 'object' && !Array.isArray(obj)){
+      Object.keys(obj).forEach(k => {
+        if(typeof obj[k] !== 'number') return;
+        const t2 = keywordType(k);
+        if(t2 && room.types.has(t2)){
+          if(isPlausible(t2, obj[k])){
+            pushReading(roomKey, t2, obj[k]);
+            handledMulti = true;
+            logLiveFeed({ topic, payload, status: 'stored', room: roomKey, type: t2, value: obj[k] });
+          } else {
+            console.warn('Discarded out-of-range reading', roomKey, t2, obj[k], 'from', topic);
+            logLiveFeed({ topic, payload, status: 'discarded-range', room: roomKey, type: t2, value: obj[k] });
+          }
+        }
+      });
+    }
+  }catch(e){}
+
+  if(!handledMulti){
+    const value = tryParseNumber(payload);
+    if(value !== null){
+      let type = keywordType(topic);
+      let ambiguous = false;
+      if(!type){
+        if(match.types.length === 1){
+          type = match.types[0];
+        } else {
+          // No keyword hint and this device reports more than one metric
+          // (e.g. a combined temperature+humidity sensor) — blindly
+          // defaulting to the first listed type here used to mean any
+          // ambiguous reading got labeled as temperature, since TPS is
+          // listed first for every multi-metric device in the sensor map.
+          // A humidity reading of, say, 38% would then get stored as a
+          // "38°C" temperature — well within the plausible range, so the
+          // range filter alone couldn't catch it. Disambiguating by which
+          // metric's plausible range the value actually falls in is far
+          // safer: only store it if exactly one of this device's types
+          // could plausibly produce that value.
+          const candidates = match.types.filter(t => isPlausible(t, value));
+          if(candidates.length === 1){
+            type = candidates[0];
+          } else {
+            ambiguous = true;
+            console.warn('Discarded ambiguous reading (could be ' + match.types.join('/') + '):', value, 'from', topic);
+            logLiveFeed({ topic, payload, status: 'discarded-ambiguous', room: roomKey, possibleTypes: match.types, value });
+          }
+        }
+      }
+      if(!ambiguous && type && room.types.has(type)){
+        if(isPlausible(type, value)){
+          pushReading(roomKey, type, value);
+          logLiveFeed({ topic, payload, status: 'stored', room: roomKey, type, value });
+        } else {
+          console.warn('Discarded out-of-range reading', roomKey, type, value, 'from', topic);
+          logLiveFeed({ topic, payload, status: 'discarded-range', room: roomKey, type, value });
+        }
+      }
+    } else {
+      logLiveFeed({ topic, payload, status: 'unparsed', room: roomKey });
+    }
+  }
+
+  // live-refresh the open panel / list without hammering the DOM every message
+  if(roomKey === selectedRoomKey){
+    clearTimeout(chartRedrawTimer);
+    chartRedrawTimer = setTimeout(() => renderRoomPanelBody(selectedRoomKey), 400);
+  }
+}
+
+/* ============================================================================
+   7. Seat availability modal
+============================================================================ */
+document.getElementById('seatBtn').addEventListener('click', () => document.getElementById('seatModal').classList.add('show'));
+document.getElementById('seatClose').addEventListener('click', () => document.getElementById('seatModal').classList.remove('show'));
+
+/* ============================================================================
+   7b. Schema explorer modal — the IFC4/IFC5/CityGML crosswalk tool, embedded
+   as an iframe rather than merged inline: it's a self-contained D3 app with
+   its own global styles (body, svg, .legend, .toggle…) that would otherwise
+   collide with this page's own CSS.
+============================================================================ */
+document.getElementById('schemaBtn').addEventListener('click', () => document.getElementById('schemaModal').classList.add('show'));
+document.getElementById('schemaClose').addEventListener('click', () => document.getElementById('schemaModal').classList.remove('show'));
+
+/* ============================================================================
+   7b-2. Live MQTT feed modal
+============================================================================ */
+const STATUS_META = {
+  'stored': { label: 'stored', cls: 'lf-stored' },
+  'discarded-range': { label: 'out of range', cls: 'lf-range' },
+  'discarded-ambiguous': { label: 'ambiguous type', cls: 'lf-ambiguous' },
+  'unparsed': { label: 'no numeric value', cls: 'lf-unmatched' },
+  'unmatched': { label: 'unmatched', cls: 'lf-unmatched' },
+};
+
+function renderLiveFeed(){
+  const list = document.getElementById('liveFeedList');
+  if(!list) return;
+  const textFilter = (document.getElementById('liveFeedFilter').value || '').toLowerCase().trim();
+  const statusFilter = document.getElementById('liveFeedStatusFilter').value;
+
+  const rows = liveFeedBuffer.slice().reverse().filter(e => {
+    if(statusFilter !== 'all' && e.status !== statusFilter) return false;
+    if(textFilter && !(e.topic.toLowerCase().includes(textFilter) || e.payload.toLowerCase().includes(textFilter))) return false;
+    return true;
+  }).slice(0, 300); // cap rendered rows regardless of buffer size, for perf
+
+  if(rows.length === 0){
+    list.innerHTML = '<div class="livefeed-empty">No messages match this filter yet.</div>';
+    return;
+  }
+
+  list.innerHTML = rows.map(e => {
+    const meta = STATUS_META[e.status] || { label: e.status, cls: 'lf-unmatched' };
+    const roomName = e.room ? (roomIndex.get(e.room) || {}).roomName : null;
+    const metaLine = e.type
+      ? `<b>${typeMeta(e.type).label}</b>${typeof e.value === 'number' ? ' · ' + (Math.round(e.value*10)/10) : ''}${roomName ? ' · ' + escapeHtml(roomName) : ''}`
+      : (roomName ? escapeHtml(roomName) : meta.label);
+    const payloadShort = e.payload.length > 160 ? e.payload.slice(0,160) + '…' : e.payload;
+    return `<div class="lf-row">
+      <span class="lf-time">${new Date(e.t).toLocaleTimeString()}</span>
+      <span class="lf-dot ${meta.cls}" title="${meta.label}"></span>
+      <span class="lf-topic">${escapeHtml(e.topic)}</span>
+      <span class="lf-payload">${escapeHtml(payloadShort)}</span>
+      <span class="lf-meta">${metaLine}</span>
+    </div>`;
+  }).join('');
+}
+
+document.getElementById('liveFeedBtn').addEventListener('click', () => {
+  document.getElementById('liveFeedModal').classList.add('show');
+  renderLiveFeed();
+});
+document.getElementById('liveFeedClose').addEventListener('click', () => document.getElementById('liveFeedModal').classList.remove('show'));
+document.getElementById('liveFeedFilter').addEventListener('input', renderLiveFeed);
+document.getElementById('liveFeedStatusFilter').addEventListener('change', renderLiveFeed);
+document.getElementById('liveFeedPauseBtn').addEventListener('click', (e) => {
+  liveFeedPaused = !liveFeedPaused;
+  e.target.textContent = liveFeedPaused ? 'Resume' : 'Pause';
+  if(!liveFeedPaused) renderLiveFeed();
+});
+document.getElementById('liveFeedClearBtn').addEventListener('click', () => {
+  liveFeedBuffer.length = 0;
+  document.getElementById('liveFeedCount').textContent = '0';
+  renderLiveFeed();
+});
+
+/* ============================================================================
+   7b-3. Survey feed modal (building-wide) — every participant submission
+   across every room, sourced from InfluxDB when cloud sync is configured
+   (the durable, shared store this was asked to move to) or aggregated from
+   local storage otherwise, so the panel works either way.
+============================================================================ */
+let surveyFeedCache = [];
+
+async function refreshSurveyFeed(){
+  const sourceEl = document.getElementById('surveyFeedSource');
+  const list = document.getElementById('surveyFeedList');
+  if(cloudConfigured()){
+    sourceEl.textContent = 'Loading from InfluxDB…';
+    try{
+      surveyFeedCache = await fetchAllCloudSubmissions(500);
+      sourceEl.textContent = surveyFeedCache.length + ' from InfluxDB';
+    }catch(err){
+      sourceEl.textContent = 'Could not reach InfluxDB — showing this browser\'s local data instead';
+      surveyFeedCache = getAllLocalSubmissions();
+    }
+  } else {
+    surveyFeedCache = getAllLocalSubmissions();
+    sourceEl.textContent = surveyFeedCache.length + ' local to this browser — set up Cloud sync for a shared, durable feed';
+  }
+  renderSurveyFeed();
+}
+
+function renderSurveyFeed(){
+  const list = document.getElementById('surveyFeedList');
+  const textFilter = (document.getElementById('surveyFeedFilter').value || '').toLowerCase().trim();
+  const kindFilter = document.getElementById('surveyFeedKindFilter').value;
+
+  const rows = surveyFeedCache.filter(e => {
+    if(kindFilter !== 'all' && e.kind !== kindFilter) return false;
+    if(textFilter){
+      const hay = [e.roomName, e.roomNumber, e.author, e.notes].filter(Boolean).join(' ').toLowerCase();
+      if(!hay.includes(textFilter)) return false;
+    }
+    return true;
+  });
+
+  if(rows.length === 0){
+    list.innerHTML = '<div class="livefeed-empty">No survey submissions yet.</div>';
+    return;
+  }
+
+  list.innerHTML = rows.map(e => `
+    <div class="survey-entry">
+      <div class="se-top">
+        <span><span class="se-room">${escapeHtml(e.roomName||e.roomKey||'')}</span> ${e.roomNumber?('· '+escapeHtml(e.roomNumber)):''} — ${kindLabel(e.kind)} ${scoreChipHtml(e.score)} ${SCORE_LABELS[e.score]||''}</span>
+        <span>${new Date(e.t).toLocaleString()}</span>
+      </div>
+      ${e.notes ? `<div class="se-notes">${escapeHtml(e.notes)}</div>` : ''}
+      ${e.author ? `<div class="se-author">— ${escapeHtml(e.author)}</div>` : ''}
+    </div>`).join('');
+}
+
+document.getElementById('surveyFeedBtn').addEventListener('click', () => {
+  document.getElementById('surveyFeedModal').classList.add('show');
+  refreshSurveyFeed();
+});
+document.getElementById('surveyFeedClose').addEventListener('click', () => document.getElementById('surveyFeedModal').classList.remove('show'));
+document.getElementById('surveyFeedRefreshBtn').addEventListener('click', refreshSurveyFeed);
+document.getElementById('surveyFeedFilter').addEventListener('input', renderSurveyFeed);
+document.getElementById('surveyFeedKindFilter').addEventListener('change', renderSurveyFeed);
+
+/* ============================================================================
+   7c. Cloud sync settings modal (InfluxDB via bca-influx-proxy)
+============================================================================ */
+const cloudModal = document.getElementById('cloudModal');
+const cloudStatusLine = document.getElementById('cloudStatusLine');
+const cloudOutboxLine = document.getElementById('cloudOutboxLine');
+
+function refreshCloudModalText(){
+  const box = lsGet(OUTBOX_KEY, []);
+  cloudOutboxLine.textContent = box.length > 0
+    ? box.length + ' point' + (box.length===1?'':'s') + ' waiting to sync (will retry automatically)'
+    : '';
+  cloudOutboxLine.className = 'cloud-status-line' + (box.length > 0 ? '' : '');
+}
+
+document.getElementById('cloudBtn').addEventListener('click', () => {
+  document.getElementById('cloudUrlInput').value = getCloudUrl();
+  cloudStatusLine.textContent = cloudConfigured() ? 'Configured — press "Save & test" to re-check the connection.' : 'Not configured. Sensor and survey data stays local-only until a proxy URL is set.';
+  cloudStatusLine.className = 'cloud-status-line';
+  refreshCloudModalText();
+  cloudModal.classList.add('show');
+});
+document.getElementById('cloudClose').addEventListener('click', () => cloudModal.classList.remove('show'));
+
+document.getElementById('cloudSaveBtn').addEventListener('click', async () => {
+  const url = document.getElementById('cloudUrlInput').value.trim();
+  if(!url){ cloudStatusLine.textContent = 'Enter a proxy URL first, or use Disable to turn cloud sync off.'; cloudStatusLine.className = 'cloud-status-line err'; return; }
+  setCloudUrl(url);
+  cloudStatusLine.textContent = 'Testing connection…';
+  cloudStatusLine.className = 'cloud-status-line';
+  try{
+    const res = await fetch(url.replace(/\/+$/,'') + '/api/health', { signal: AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined });
+    const body = await res.json().catch(() => ({}));
+    if(res.ok && body.ok){
+      cloudStatusLine.textContent = '✓ Connected — InfluxDB reachable via this proxy.';
+      cloudStatusLine.className = 'cloud-status-line ok';
+      flushOutbox();
+    } else {
+      cloudStatusLine.textContent = 'Proxy reachable, but InfluxDB isn\'t: ' + (body.reason || ('HTTP '+res.status)) + '. Readings will still queue locally and retry.';
+      cloudStatusLine.className = 'cloud-status-line err';
+    }
+  }catch(err){
+    cloudStatusLine.textContent = 'Could not reach that URL: ' + (err && err.message ? err.message : err) + '. Check it\'s deployed and CORS-enabled for this origin.';
+    cloudStatusLine.className = 'cloud-status-line err';
+  }
+  updateCloudStatusUI();
+  refreshCloudModalText();
+});
+
+document.getElementById('cloudDisableBtn').addEventListener('click', () => {
+  setCloudUrl('');
+  document.getElementById('cloudUrlInput').value = '';
+  cloudStatusLine.textContent = 'Cloud sync disabled — data stays local-only.';
+  cloudStatusLine.className = 'cloud-status-line';
+  updateCloudStatusUI();
+});
+
+updateCloudStatusUI();
+
+/* ============================================================================
+   8. Debug raw-properties panel — matching now runs primarily off the
+   IFC_MAP crosswalk below (real ifc_name/Space Number values from the OPS
+   blueprint), not guesswork. This panel is still useful to confirm a
+   feature's actual property names match what IFC_MAP expects, and remains
+   the fallback path for the three Floor 3 rooms the blueprint doesn't cover.
+============================================================================ */
+const debugPanel = document.getElementById('debugPanel');
+document.getElementById('debugToggleBtn').addEventListener('click', () => { debugPanel.classList.toggle('show'); document.getElementById('debugToggleBtn').classList.toggle('active'); });
+document.getElementById('debugClose').addEventListener('click', () => debugPanel.classList.remove('show'));
+
+// Reads every property a picked/registered feature exposes, across every
+// metadata system 3D Tiles supports (legacy batch tables, 3D Tiles 1.1
+// metadata, and EXT_structural_metadata — the mechanism IFC property sets
+// are typically exposed through when a BIM model is converted to 3D
+// Tiles). getPropertyIds() is Cesium's current, documented API for this;
+// an earlier version of this file used getPropertyNames(), which isn't a
+// real method on Cesium3DTileFeature — meaning every previous click was
+// silently enumerating zero properties (picking still "worked" in that a
+// feature came back, but nothing about it did), which explains both the
+// missing IFC attributes in the console and why matching never had
+// anything to work with. getPropertyNames() is kept as a fallback purely
+// in case some older Cesium build or content type only exposes that.
+function enumerateFeatureProperties(feature){
+  const props = {};
+  try{
+    if(typeof feature.getPropertyIds === 'function'){
+      feature.getPropertyIds().forEach(id => {
+        try{ const v = feature.getProperty(id); if(v !== undefined) props[id] = v; }catch(e){}
+      });
+    }
+  }catch(e){}
+  try{
+    if(typeof feature.getPropertyNames === 'function'){
+      feature.getPropertyNames().forEach(id => {
+        if(props[id] !== undefined) return;
+        try{ const v = feature.getProperty(id); if(v !== undefined) props[id] = v; }catch(e){}
+      });
+    }
+  }catch(e){}
+  // Extra safety net: if the tileset declares its full property catalog
+  // (the legacy tileset.json "properties" dictionary, or a 3D Tiles Next
+  // EXT_structural_metadata schema's class definitions — IFC property sets
+  // are commonly modeled as one metadata class per Pset), try every name
+  // declared there too. getProperty() is documented to resolve a name
+  // against all of these metadata systems regardless of which one actually
+  // holds it, so this can recover properties the enumeration above missed.
+  try{
+    const ts = feature.tileset || (feature.content && feature.content.tileset);
+    if(ts && ts.properties){
+      Object.keys(ts.properties).forEach(id => {
+        if(props[id] !== undefined) return;
+        try{ const v = feature.getProperty(id); if(v !== undefined) props[id] = v; }catch(e){}
+      });
+    }
+    if(ts && ts.schema && ts.schema.classes){
+      Object.values(ts.schema.classes).forEach(cls => {
+        if(!cls || !cls.properties) return;
+        Object.keys(cls.properties).forEach(id => {
+          if(props[id] !== undefined) return;
+          try{ const v = feature.getProperty(id); if(v !== undefined) props[id] = v; }catch(e){}
+        });
+      });
+    }
+  }catch(e){}
+  return props;
+}
+
+const ROOM_PROPERTY_CANDIDATES = ['room_number','RoomNumber','Room','room','ifc_room_number','roomNumber','number'];
+const NAME_PROPERTY_CANDIDATES = ['ifc_name','Name','name','roomName','Room'];
+const ALL_MATCH_PROPERTIES = [...new Set([...ROOM_PROPERTY_CANDIDATES, ...NAME_PROPERTY_CANDIDATES])];
+
+// ---------------------------------------------------------------------------
+// IFC–sensor crosswalk, from "BLUEPRINT — Information requirements OPS
+// IFC-Sensor Mapping". Matching uses the IFC "Space Number" code only —
+// `ifc_name` turned out to be a category label ("office", "atrium") shared
+// by multiple physical spaces in the model, not a unique room identifier,
+// so using it caused unrelated rooms to get selected/highlighted together.
+// Space Number is a per-room code (e.g. "P/F 12") and doesn't have that
+// problem. Three Floor 3 rooms (301, 313, 317) have no IFC row in the
+// blueprint yet, so they fall back to the older heuristic property-guessing
+// match below.
+const IFC_MAP = [{"roomNumber":"0C1","roomName":"Reception","ifcName":"atrium","spaceNumber":"P/G 05","floorValue":"Ground Level"},{"roomNumber":"001","roomName":"Urban space","ifcName":"GFC urban room and memory archive","spaceNumber":"P/G 01","floorValue":"Ground Level"},{"roomNumber":"004","roomName":"Office G04","ifcName":"office","spaceNumber":"P/G 01A","floorValue":"Ground Level"},{"roomNumber":"007","roomName":"Robotics lab","ifcName":"Robotics and Autonomous Systems","spaceNumber":"P/G 07","floorValue":"Ground Level"},{"roomNumber":"009","roomName":"Retail unit","ifcName":"retail","spaceNumber":"P/G 16","floorValue":"Ground Level"},{"roomNumber":"012","roomName":"Café","ifcName":"Café","spaceNumber":"P/G 20","floorValue":"Ground Level"},{"roomNumber":"013","roomName":"Ground floor toilet area","ifcName":"shower room","spaceNumber":"P/G 22","floorValue":"Ground Level"},{"roomNumber":"015","roomName":"Operations - G15","ifcName":"operations / workshop","spaceNumber":"P/G 21","floorValue":"Ground Level"},{"roomNumber":"016","roomName":"Post room","ifcName":"ops/ post","spaceNumber":"P/G 39","floorValue":"Ground Level"},{"roomNumber":"018","roomName":"Light fab workshop","ifcName":"GFC light fabrication workshop","spaceNumber":"P/G 36","floorValue":"Ground Level"},{"roomNumber":"019","roomName":"Global Disability Innovation Hub","ifcName":"GDI hub","spaceNumber":"P/G 33","floorValue":"Ground Level"},{"roomNumber":"020","roomName":"Slade","ifcName":"slade studio space","spaceNumber":"P/G 34","floorValue":"Ground Level"},{"roomNumber":"1C2","roomName":"Atrium","ifcName":"atrium lift lobby","spaceNumber":"P/F 18","floorValue":"Ground Level"},{"roomNumber":"101","roomName":"Learning Hub","ifcName":"study / learning hub","spaceNumber":"P/F 01","floorValue":"1"},{"roomNumber":"102","roomName":"BMS","ifcName":"comms room","spaceNumber":"P/F 03","floorValue":"1"},{"roomNumber":"104","roomName":"Cinema Plantroom","ifcName":"cinema ventilation","spaceNumber":"P/F 13","floorValue":"1"},{"roomNumber":"105","roomName":"Cinema","ifcName":"cinema","spaceNumber":"P/F 15","floorValue":"1"},{"roomNumber":"106","roomName":"Teaching Space 1","ifcName":"teaching space 1","spaceNumber":"P/F 11","floorValue":"1"},{"roomNumber":"107","roomName":"Connected Environments Lab","ifcName":"connected environments","spaceNumber":"P/F 12","floorValue":"1"},{"roomNumber":"109","roomName":"Soft Seating Study Area","ifcName":"soft seating study area","spaceNumber":"P/F 20","floorValue":"1"},{"roomNumber":"110","roomName":"Digital Accessibility Hub","ifcName":"SEnIT Suite","spaceNumber":"P/F 21","floorValue":"1"},{"roomNumber":"111","roomName":"Consultation Room","ifcName":"SEnIT Suite consultation room","spaceNumber":"P/F 22","floorValue":"1"},{"roomNumber":"119","roomName":"Teaching Lab","ifcName":"n.s. teaching lab","spaceNumber":"P/F 32","floorValue":"1"},{"roomNumber":"201","roomName":"Workspace 1","ifcName":"workspace 1","spaceNumber":"P/S 01","floorValue":"2"},{"roomNumber":"301","roomName":"Teaching Space 4","ifcName":"","spaceNumber":"","floorValue":"3"},{"roomNumber":"313","roomName":"Residential Study Space 5","ifcName":"","spaceNumber":"","floorValue":"3"},{"roomNumber":"317","roomName":"Common Room","ifcName":"","spaceNumber":"","floorValue":"3"}];
+const ifcByRoomKey = new Map();
+const roomKeyBySpaceNumber = new Map();
+IFC_MAP.forEach(e => {
+  const roomKey = e.roomNumber + '||' + e.roomName;
+  ifcByRoomKey.set(roomKey, e);
+  if(e.spaceNumber) roomKeyBySpaceNumber.set(e.spaceNumber.toLowerCase(), roomKey);
+});
+const SPACE_NUMBER_PROPERTY_CANDIDATES = ['Space Parameters.Space Number.NominalValue', 'SpaceNumber', 'Space Number', 'space_number'];
+
+// Checks the authoritative IFC crosswalk (Space Number) first, then falls
+// back to the generic property-name/value guessing for rooms the blueprint
+// doesn't cover yet.
+//
+// SPACE_NUMBER_PROPERTY_CANDIDATES is a *guess* at what this tileset calls
+// the Space Number property — if none of those guesses are right, every
+// click would fail to match anything via the fast path. To not depend on
+// guessing correctly, this also scans every property VALUE the clicked
+// feature exposes (regardless of key name) for something that equals a
+// known Space Number, and if that's how a match is found, remembers the
+// real key name for next time.
+function tryMapFeatureToRoom(props){
+  for(const key of SPACE_NUMBER_PROPERTY_CANDIDATES){
+    if(props[key] === undefined || props[key] === null) continue;
+    const found = roomKeyBySpaceNumber.get(String(props[key]).trim().toLowerCase());
+    if(found) return found;
+  }
+  for(const key of Object.keys(props)){
+    if(SPACE_NUMBER_PROPERTY_CANDIDATES.includes(key)) continue; // already tried above
+    const val = props[key];
+    if(val === undefined || val === null) continue;
+    const found = roomKeyBySpaceNumber.get(String(val).trim().toLowerCase());
+    if(found){
+      SPACE_NUMBER_PROPERTY_CANDIDATES.push(key);
+      console.info('BCA App: discovered this tileset\'s Space Number property key is "' + key + '" — remembering it for highlighting.');
+      return found;
+    }
+  }
+  for(const key of ALL_MATCH_PROPERTIES){
+    if(props[key] === undefined || props[key] === null) continue;
+    const val = String(props[key]).trim();
+    const found = orderedRoomKeys.find(k => {
+      const r = roomIndex.get(k);
+      return r.roomNumber === val || r.roomName === val;
+    });
+    if(found) return found;
+  }
+  return null;
+}
+
+/* ---------- Initial render (independent of Cesium) ---------- */
+renderRoomList('');
+window.addEventListener('resize', () => { if(selectedRoomKey) renderChartAndStats(selectedRoomKey); });
+
+/* ============================================================================
+   9. CesiumJS viewer, tileset, outdoor grid, and click handling — wrapped
+   defensively so a WebGL/network/ion problem degrades to "3D view
+   unavailable" instead of breaking the room list, BCA scoring, or MQTT feed
+   above, which don't depend on Cesium at all.
+============================================================================ */
+let viewer = null, tileset = null, handler = null;
+const gridEntities = [];
+let gridVisible = false;
+const UCL_PURPLE = '#7E22CE';
+// How see-through the building is by default (0 = invisible, 1 = fully
+// opaque). Low enough to see rooms on floors below through the ones above,
+// high enough that the model still reads as a building rather than a haze.
+const TILESET_BASE_ALPHA = 0.45;
+
+// ---------------------------------------------------------------------------
+// Highlighting: earlier versions used a Cesium3DTileStyle conditional
+// expression (built as a string and re-evaluated by Cesium's own style
+// engine) to recolor matching features tileset-wide. That's the documented
+// way to do it, but proved unreliable in practice here and is hard for me
+// to debug further without live access to the real tileset/browser.
+//
+// This instead uses Cesium's other documented, lower-level mechanism:
+// listen to Cesium3DTileset#tileVisible, and for every feature in every
+// tile that streams in, check whether it belongs to a monitored room by
+// re-using the exact same tryMapFeatureToRoom() logic the click handler
+// uses. Matching features are recorded in roomFeatureRegistry; only the
+// ones belonging to the *currently selected* room ever get their .color
+// set. This is plain, direct property assignment on real feature objects —
+// the same mechanism already used for the "unmapped click" tint, which was
+// never reported as unreliable — rather than a dynamically-built style
+// string, so there's exactly one highlighting mechanism in the app instead
+// of two that could disagree with each other.
+//
+// Cesium's own docs note that a Cesium3DTileFeature's .color is tied to its
+// tile's *current* content — if a tile unloads (very common while orbiting
+// a building) and reloads, the color is gone. tileVisible fires again for
+// every reload, and the handler below re-applies the highlight if that
+// feature's room is still selected, so highlighting self-heals rather than
+// silently dropping or, worse, only *some* tiles picking up a style change
+// while others keep showing whatever they last rendered.
+const roomFeatureRegistry = new Map(); // roomKey -> Set<Cesium3DTileFeature>
+let highlightedFeatures = new Set();   // exactly what's currently colored purple — the single source of truth for "what's selected right now"
+
+function clearHighlight(){
+  // Cesium3DTileFeature#color's documented reset/default value is
+  // Color.WHITE (meaning "unchanged") — NOT undefined. Assigning undefined
+  // doesn't clear a highlight; Cesium's internal color assignment leaves
+  // the previous color in place when given a non-Color value, which is
+  // exactly why previously-selected rooms kept appearing highlighted
+  // alongside newly-selected ones.
+  highlightedFeatures.forEach(f => { try{ f.color = Cesium.Color.WHITE; }catch(e){} });
+  highlightedFeatures.clear();
+}
+
+function tintFeature(feature){
+  try{
+    // Alpha 1.0 here so the highlight reads as clearly as the multiplicative
+    // blend with the tileset's own (now translucent) base style allows —
+    // see the transparency note in loadOnePoolStreet.
+    feature.color = Cesium.Color.fromCssColorString(UCL_PURPLE).withAlpha(1.0);
+    highlightedFeatures.add(feature);
+  }catch(e){}
+}
+
+// Reassigning tileset.style wipes any per-feature .color set via
+// tintFeature (Cesium applies the style to a tile before tileVisible fires,
+// and "when a new style is assigned any manually set properties are
+// overwritten" per Cesium's own docs) — so changing opacity has to
+// re-apply the current room's highlight immediately afterward, or moving
+// the slider would silently clear the selection's visible highlight.
+function wireOpacitySlider(){
+  const slider = document.getElementById('opacitySlider');
+  if(!slider) return;
+  slider.addEventListener('input', () => {
+    if(!tileset) return;
+    const alpha = Math.max(0.1, Math.min(1, parseInt(slider.value, 10) / 100));
+    try{
+      tileset.style = new Cesium.Cesium3DTileStyle({ color: `color('white', ${alpha})` });
+      if(selectedRoomKey) applyRoomHighlight(selectedRoomKey);
+    }catch(e){ console.warn('Could not update building opacity', e); }
+  });
+}
+
+// Recolors every currently-loaded tileset feature belonging to the selected
+// room. Pass null/an unmatched key to just clear. Always clears first, so
+// this is the one place "what's highlighted" changes — never additive.
+function applyRoomHighlight(roomKey){
+  clearHighlight();
+  if(!roomKey) return;
+  const room = roomIndex.get(roomKey);
+  if(!room || room.outdoor) return; // outdoor grid cells aren't tileset features
+  const set = roomFeatureRegistry.get(roomKey);
+  if(set) set.forEach(tintFeature);
+}
+
+// Called once per tile as it streams in (and again if it's evicted from
+// cache and later reloads). Registers every feature's room membership and,
+// if that room is the one currently selected, highlights it immediately —
+// this is what keeps a selection intact and gap-free as the camera moves
+// around and tiles load/unload.
+function registerTileFeatures(tile){
+  const content = tile && tile.content;
+  if(!content || typeof content.featuresLength !== 'number') return;
+  for(let i = 0; i < content.featuresLength; i++){
+    let feature;
+    try{ feature = content.getFeature(i); }catch(e){ continue; }
+    if(!feature) continue;
+    const props = enumerateFeatureProperties(feature);
+    const roomKey = tryMapFeatureToRoom(props);
+    if(!roomKey) continue;
+    if(!roomFeatureRegistry.has(roomKey)) roomFeatureRegistry.set(roomKey, new Set());
+    roomFeatureRegistry.get(roomKey).add(feature);
+    if(roomKey === selectedRoomKey) tintFeature(feature);
+  }
+}
+
+// Stored so a bad/expired token or moved asset can be fixed from the UI
+// (see showCesiumFallbackNotice) without editing this file — Cesium ion
+// credentials/asset availability can't be verified or repaired from here.
+const CESIUM_DEFAULTS = {
+  accessToken: "",
+  assetId: 5062129,
+};
+function getCesiumConfig(){
+  return {
+    accessToken: localStorage.getItem('bca_v1_cesium_token') || CESIUM_DEFAULTS.accessToken,
+    assetId: parseInt(localStorage.getItem('bca_v1_cesium_asset') || CESIUM_DEFAULTS.assetId, 10),
+  };
+}
+
+function initCesium(){
+  Cesium.Ion.defaultAccessToken = getCesiumConfig().accessToken;
+
+  viewer = new Cesium.Viewer('cesiumContainer', {
+    contextOptions: { requestWebgl2: true },
+    msaaSamples: 4,
+    baseLayerPicker: true,
+    vrButton: false,
+    geocoder: true,
+    navigationHelpButton: false,
+    terrainShadows: Cesium.ShadowMode.DISABLED,
+    selectionIndicator: true,
+    shadows: false,
+    timeline: false,
+    animation: false,
+    sceneModePicker: true,
+  });
+  viewer._cesiumWidget._creditContainer.style.display = 'none';
+
+  // Dark basemap: Stadia Maps' "Alidade Smooth Dark". CesiumJS has shipped
+  // this in its own imagery catalog since 1.109 (Sept 2023), so the previous
+  // approach of searching viewer.baseLayerPicker's catalog by name should
+  // have worked — but matching by name is inherently fragile (catalog
+  // ordering/naming can vary, or ion-auth issues can affect what's listed),
+  // so this now creates the imagery layer directly and applies it to the
+  // globe, which doesn't depend on anything being pre-registered. It also
+  // best-effort registers the same provider into the picker's own model
+  // list so the picker UI shows it as the active selection, but the globe's
+  // actual appearance no longer depends on that second step succeeding.
+  try{
+    const darkProvider = new Cesium.UrlTemplateImageryProvider({
+      url: 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}.png',
+      credit: '© Stadia Maps © OpenMapTiles © OpenStreetMap contributors',
+      maximumLevel: 20,
+    });
+    viewer.imageryLayers.removeAll();
+    viewer.imageryLayers.addImageryProvider(darkProvider);
+
+    try{
+      const viewModel = viewer.baseLayerPicker.viewModel;
+      let entry = viewModel.imageryProviderViewModels.find(m => /alidade/i.test(m.name) && /dark/i.test(m.name));
+      if(!entry){
+        entry = new Cesium.ProviderViewModel({
+          name: 'Alidade Smooth Dark',
+          iconUrl: Cesium.buildModuleUrl('Widgets/Images/ImageryProviders/openStreetMap.png'),
+          tooltip: 'Stadia Maps — Alidade Smooth Dark',
+          creationFunction: () => new Cesium.UrlTemplateImageryProvider({
+            url: 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}.png',
+            credit: '© Stadia Maps © OpenMapTiles © OpenStreetMap contributors',
+            maximumLevel: 20,
+          }),
+        });
+        viewModel.imageryProviderViewModels = [...viewModel.imageryProviderViewModels, entry];
+      }
+      viewModel.selectedImagery = entry;
+    }catch(e){
+      console.warn('Dark basemap applied directly, but could not sync the base layer picker UI to match', e);
+    }
+  }catch(e){
+    console.warn('Could not set up the dark basemap; leaving Cesium\'s default imagery in place', e);
+  }
+
+  loadOnePoolStreet();
+
+  document.getElementById('gridToggleBtn').addEventListener('click', () => {
+    gridVisible = !gridVisible;
+    gridEntities.forEach(e => { e.show = gridVisible; e.rectangle.material = Cesium.Color.fromCssColorString('#4dd8e8').withAlpha(gridVisible?0.06:0); });
+    document.getElementById('gridToggleBtn').classList.toggle('active', gridVisible);
+  });
+
+  // Lets the user nudge the grid's real-world anchor if it doesn't line up
+  // with the building once seen against the model — see the comment above
+  // buildOutdoorGrid() for why this is adjustable rather than fixed.
+  const eastInput = document.getElementById('gridOffsetEast');
+  const northInput = document.getElementById('gridOffsetNorth');
+  function onGridOffsetChange(){
+    const e = parseFloat(eastInput.value), n = parseFloat(northInput.value);
+    GRID_OFFSET_EAST_M = Number.isFinite(e) ? e : GRID_OFFSET_EAST_M;
+    GRID_OFFSET_NORTH_M = Number.isFinite(n) ? n : GRID_OFFSET_NORTH_M;
+    rebuildOutdoorGrid();
+  }
+  eastInput.addEventListener('change', onGridOffsetChange);
+  northInput.addEventListener('change', onGridOffsetChange);
+
+  handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+  handler.setInputAction(function(movement){
+    const picked = viewer.scene.pick(movement.position);
+
+    if(!Cesium.defined(picked)){
+      deselectAll(); // clicked empty space: nothing stays selected
+      return;
     }
 
-    // To add Cesium OSM Buildings, a global 3D buildings layer.
-    //const buildingTileset = await Cesium.createOsmBuildingsAsync();
-    //viewer.scene.primitives.add(buildingTileset);   
-  </script>
- </div>
+    // Case 1: outdoor grid cell (a Cesium Entity we tagged ourselves).
+    if(picked.id && picked.id._bcaCell){
+      selectRoom(picked.id._bcaCell, 'cesium');
+      return;
+    }
+
+    // Case 2: a 3D-tileset feature (room / building element)
+    if(typeof picked.getProperty === 'function'){
+      const props = enumerateFeatureProperties(picked);
+      debugPanel.classList.add('show');
+      document.getElementById('debugBody').textContent = Object.keys(props).length
+        ? JSON.stringify(props, null, 2)
+        : '(No properties came back from this feature via getPropertyIds()/getPropertyNames(). ' +
+          'This tileset may expose IFC property sets through a mechanism this build doesn\'t read yet ' +
+          '— e.g. glTF node "extras" rather than 3D Tiles structural metadata. Picking still works; only property reading is affected.)';
+
+      const mappedKey = tryMapFeatureToRoom(props);
+      if(mappedKey){
+        console.info('BCA App: clicked feature matched room', mappedKey.split('||')[1], '(' + mappedKey.split('||')[0] + ')');
+        // selectRoom -> applyRoomHighlight recolors every known feature
+        // belonging to this room (not just the clicked triangle), clearing
+        // whatever was highlighted before it.
+        selectRoom(mappedKey, 'cesium');
+      } else {
+        console.info('BCA App: clicked feature did not match any monitored room. Its properties:', props);
+        // Unmapped: clear any previous selection first (this is the one
+        // path that doesn't go through selectRoom), then give instant
+        // feedback that the click registered even though it doesn't tie to
+        // a monitored room. Uses the same tracked highlight set as
+        // everything else, so it's guaranteed to be cleared correctly too.
+        deselectAll();
+        tintFeature(picked);
+      }
+    } else {
+      deselectAll(); // picked something that's neither a grid cell nor a tileset feature
+    }
+  }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+}
+
+// Clears every form of selection/highlight this app can apply: any
+// currently-tinted tileset feature(s) and the open room panel — the single
+// place "nothing is selected" is defined, so list clicks, geometry clicks,
+// and clicking empty space all converge on the same clean state before
+// applying a new selection.
+function deselectAll(){
+  if(typeof clearHighlight === 'function') clearHighlight();
+  if(selectedRoomKey){
+    selectedRoomKey = null;
+    roomPanel.classList.remove('show');
+    renderRoomList(document.getElementById('rlSearch').value);
+  }
+}
+
+async function loadOnePoolStreet(){
+  clearCesiumFallbackNotice();
+  const { assetId } = getCesiumConfig();
+  try{
+    tileset = await Cesium.Cesium3DTileset.fromIonAssetId(assetId);
+    viewer.scene.primitives.add(tileset);
+    await viewer.zoomTo(tileset);
+    // Translucent base style so upper floors don't fully occlude the ones
+    // below — set once, here, and deliberately never reassigned again:
+    // Cesium applies a tileset's style to a tile *before* tileVisible
+    // fires, and reassigning tileset.style later would wipe out whatever
+    // room is currently highlighted (per-feature .color set in
+    // registerTileFeatures/tintFeature). This intentionally replaces any
+    // ion-provided default style rather than trying to merge alpha into an
+    // unknown existing style expression.
+    tileset.style = new Cesium.Cesium3DTileStyle({ color: `color('white', ${TILESET_BASE_ALPHA})` });
+    wireOpacitySlider();
+    // Registers each tile's features for room-highlight lookup as they
+    // stream in (and re-registers on reload after cache eviction) — see
+    // the comment above registerTileFeatures for why this replaced the
+    // earlier Cesium3DTileStyle-conditional approach.
+    tileset.tileVisible.addEventListener(registerTileFeatures);
+    if(selectedRoomKey) applyRoomHighlight(selectedRoomKey); // a room was already selected before the model finished loading
+    buildOutdoorGrid();
+  }catch(err){
+    console.error('Tileset load error', err);
+    showCesiumFallbackNotice(describeCesiumError(err));
+  }
+}
+
+// Cesium's rejection is usually a RequestErrorEvent (network/HTTP layer) or
+// a RuntimeError (bad/unsupported tileset). Pulling out the real status code
+// and message is the difference between "something broke" and "your token
+// doesn't have access to this asset" — the latter is by far the most common
+// cause and is fixable from this page without touching code.
+function describeCesiumError(err){
+  const statusCode = err && (err.statusCode || (err.request && err.request.statusCode));
+  const rawMessage = (err && err.message) || String(err);
+  if(statusCode === 401 || /unauthorized/i.test(rawMessage)){
+    return { title: 'Cesium ion rejected the access token (401 Unauthorized)', detail: rawMessage,
+      hint: 'The token is invalid, has been regenerated since this app was built, or lacks the assets:read scope for this asset.' };
+  }
+  if(statusCode === 403 || /forbidden/i.test(rawMessage)){
+    return { title: 'Access to this asset is forbidden (403)', detail: rawMessage,
+      hint: 'This ion account/token doesn\'t have permission to view asset ' + getCesiumConfig().assetId + ' — check it\'s still shared to this account under ion.cesium.com/assets.' };
+  }
+  if(statusCode === 404 || /not\s*found/i.test(rawMessage)){
+    return { title: 'Asset not found (404)', detail: rawMessage,
+      hint: 'Asset ID ' + getCesiumConfig().assetId + ' doesn\'t exist on this account — it may have been deleted, moved, or the ID is wrong.' };
+  }
+  if(/network|failed to fetch|NetworkError/i.test(rawMessage)){
+    return { title: 'Network request to Cesium ion failed', detail: rawMessage,
+      hint: 'Check your internet connection, and that this network/firewall allows requests to *.cesium.com and api.cesium.com.' };
+  }
+  return { title: 'The 3D model failed to load', detail: rawMessage,
+    hint: 'Open the browser console (F12) for the full error — it usually names the exact HTTP status Cesium ion returned.' };
+}
+
+// Real-world anchor for the outdoor grid. The tileset's own bounding sphere
+// doesn't track true north/east (it's just the smallest sphere enclosing the
+// model's local coordinate frame), so centering the grid on it drifted the
+// cells away from the real site — confirmed against the reference grid the
+// user supplied (Outdoor_Grid_detail.png: a 3x3/50m grid over an actual map,
+// labelled R0C0 bottom-left to R2C2 top-right, with the One Pool Street
+// building sitting mostly in R0C0/R1C0). Anchoring to a real lat/lon instead
+// fixes that. Two independent sources (universityrooms.com, studentcrowd.com
+// JSON-LD) agree closely on the building's coordinates:
+const OPS_ANCHOR_LAT = 51.53825;
+const OPS_ANCHOR_LON = -0.00981;
+// Offset (metres east, metres north) from that anchor point to the grid's
+// south-west corner — i.e. R0C0's own SW corner. Estimated by eye against
+// the reference image (the building cluster sits mostly in R0C0, reaching
+// into R0C1/R1C0/R1C1 at its edges, so the anchor is placed about 40m east
+// and 40m north of R0C0's corner — near where those four cells meet), so
+// it's exposed as a runtime-adjustable control (the "Grid E / N" fields in
+// the top bar) rather than hard fact: exact pixel-to-GPS alignment can't be
+// verified without a survey, and small errors are easy for the user to
+// nudge out visually once the grid is on screen with the tileset underneath
+// it.
+let GRID_OFFSET_EAST_M = -40;
+let GRID_OFFSET_NORTH_M = -40;
+const GRID_SIZE = 3;             // 3x3 cells, per spec
+const CELL_METERS = 50;          // each cell 50m x 50m
+const EARTH_RADIUS_M = 6378137;  // WGS84 equatorial radius, for a meters -> radians conversion
+
+function buildOutdoorGrid(){
+  const anchorLatRad = Cesium.Math.toRadians(OPS_ANCHOR_LAT);
+  const anchorLonRad = Cesium.Math.toRadians(OPS_ANCHOR_LON);
+  // Longitude degrees shrink toward the poles, so a meter-accurate cell
+  // width needs the cos(latitude) correction here.
+  const cellLatRad = CELL_METERS / EARTH_RADIUS_M;
+  const cellLonRad = CELL_METERS / (EARTH_RADIUS_M * Math.cos(anchorLatRad));
+  const offsetLatRad = GRID_OFFSET_NORTH_M / EARTH_RADIUS_M;
+  const offsetLonRad = GRID_OFFSET_EAST_M / (EARTH_RADIUS_M * Math.cos(anchorLatRad));
+  const west = anchorLonRad + offsetLonRad;
+  const south = anchorLatRad + offsetLatRad;
+  for(let r=0;r<GRID_SIZE;r++){
+    for(let c=0;c<GRID_SIZE;c++){
+      const w = west + c*cellLonRad, e = w + cellLonRad;
+      const s = south + r*cellLatRad, n = s + cellLatRad;
+      const label = 'R'+r+'C'+c; // matches the reference image's labelling: row 0 = south, column 0 = west
+      const id = 'grid-r'+r+'c'+c;
+      const key = 'outdoor||' + id;
+      if(!roomIndex.has(key)) roomIndex.set(key, { key, floor:'Outdoors', roomNumber:label, roomName:'Outdoor cell', devices:[], types:new Set(), outdoor:true });
+      const entity = viewer.entities.add({
+        rectangle: {
+          coordinates: new Cesium.Rectangle(w, s, e, n),
+          material: Cesium.Color.fromCssColorString('#4dd8e8').withAlpha(0.0),
+          outline: true,
+          outlineColor: Cesium.Color.fromCssColorString('#4dd8e8').withAlpha(0.35),
+          height: 0,
+        },
+        show: false,
+      });
+      entity._bcaCell = key;
+      entity._bcaLabel = label;
+      gridEntities.push(entity);
+    }
+  }
+}
+
+// Clears and rebuilds the grid entities in place — used on first load and
+// whenever the offset control changes. Room identities (roomIndex keys) are
+// stable across rebuilds (same 'grid-r{r}c{c}' ids), so any assessment data
+// already logged against a cell survives an offset tweak.
+function rebuildOutdoorGrid(){
+  gridEntities.forEach(e => viewer.entities.remove(e));
+  gridEntities.length = 0;
+  buildOutdoorGrid();
+  gridEntities.forEach(e => { e.show = gridVisible; e.rectangle.material = Cesium.Color.fromCssColorString('#4dd8e8').withAlpha(gridVisible?0.06:0); });
+}
+
+// Note on camera flyTo: deliberately not implemented. Cesium doesn't expose
+// a "find all loaded features matching a property" query — only picking
+// (ray/screen-space) or streaming callbacks — so reliably flying to an
+// arbitrary room's geometry would need a precomputed room->coordinates
+// lookup (e.g. from the tileset's feature table or a separate export) that
+// isn't available here. applyRoomHighlight() above covers the "select and
+// highlight" requirement without needing one.
+
+function clearCesiumFallbackNotice(){
+  const existing = document.getElementById('cesiumFallbackNotice');
+  if(existing) existing.remove();
+}
+
+function showCesiumFallbackNotice(info){
+  clearCesiumFallbackNotice();
+  const el = document.getElementById('cesiumContainer');
+  const cfg = getCesiumConfig();
+  const note = document.createElement('div');
+  note.id = 'cesiumFallbackNotice';
+  note.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;';
+  note.innerHTML = `
+    <div style="max-width:480px;background:rgba(20,21,25,0.97);border:1px solid #2a2b32;border-radius:10px;padding:20px 22px;font-family:Inter,sans-serif;color:#eef0f3;">
+      <div style="font-size:14px;font-weight:700;margin-bottom:6px;">⚠️ ${escapeHtml(info.title)}</div>
+      <div style="font-size:11.5px;color:#9ea3ad;margin-bottom:10px;line-height:1.5;">${escapeHtml(info.hint)}</div>
+      <div style="font-family:'IBM Plex Mono',monospace;font-size:10.5px;color:#ff8a8a;background:#161b22;border:1px solid #2a2b32;border-radius:6px;padding:8px 10px;margin-bottom:14px;max-height:70px;overflow:auto;word-break:break-word;">${escapeHtml(info.detail || '')}</div>
+      <div style="font-size:11px;color:#9ea3ad;margin-bottom:8px;">The room list and BCA scoring on the left still work fully without the 3D view. To try a different ion token or asset:</div>
+      <label style="display:block;font-size:10px;color:#5f6470;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:3px;">Access token</label>
+      <input id="cesiumTokenInput" type="text" value="${escapeHtml(cfg.accessToken)}" style="width:100%;background:#121217;border:1px solid #2a2b32;color:#fff;padding:7px 9px;border-radius:5px;font-family:'IBM Plex Mono',monospace;font-size:10.5px;margin-bottom:8px;" />
+      <label style="display:block;font-size:10px;color:#5f6470;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:3px;">Asset ID</label>
+      <input id="cesiumAssetInput" type="text" value="${escapeHtml(String(cfg.assetId))}" style="width:100%;background:#121217;border:1px solid #2a2b32;color:#fff;padding:7px 9px;border-radius:5px;font-family:'IBM Plex Mono',monospace;font-size:10.5px;margin-bottom:12px;" />
+      <div style="display:flex;gap:8px;">
+        <button id="cesiumRetryBtn" style="background:#7E22CE;color:#fff;border:none;border-radius:5px;padding:8px 14px;font-size:12px;font-weight:600;cursor:pointer;">Save &amp; retry</button>
+        <button id="cesiumResetBtn" style="background:none;color:#9ea3ad;border:1px solid #2a2b32;border-radius:5px;padding:8px 14px;font-size:12px;cursor:pointer;">Reset to default</button>
+      </div>
+      <div style="font-size:10px;color:#5f6470;margin-top:10px;">Check token/asset validity at <span style="color:#9ea3ad;">ion.cesium.com/tokens</span> and <span style="color:#9ea3ad;">ion.cesium.com/assets</span>.</div>
+    </div>
+  `;
+  el.appendChild(note);
+
+  document.getElementById('cesiumRetryBtn').addEventListener('click', () => {
+    const token = document.getElementById('cesiumTokenInput').value.trim();
+    const asset = document.getElementById('cesiumAssetInput').value.trim();
+    if(token) localStorage.setItem('bca_v1_cesium_token', token);
+    if(asset) localStorage.setItem('bca_v1_cesium_asset', asset);
+    retryCesium();
+  });
+  document.getElementById('cesiumResetBtn').addEventListener('click', () => {
+    localStorage.removeItem('bca_v1_cesium_token');
+    localStorage.removeItem('bca_v1_cesium_asset');
+    retryCesium();
+  });
+}
+
+// Retries whichever stage previously failed: a full viewer bootstrap if the
+// Viewer itself never came up (e.g. WebGL issue), or just the tileset load
+// if the viewer is running but the asset request failed.
+function retryCesium(){
+  Cesium.Ion.defaultAccessToken = getCesiumConfig().accessToken;
+  if(!viewer){
+    try{ initCesium(); }
+    catch(err){
+      console.error('Cesium failed to initialise', err);
+      showCesiumFallbackNotice({
+        title: 'The 3D view could not start in this browser',
+        detail: (err && err.message) || String(err),
+        hint: 'Likely a WebGL2 support issue in this browser/GPU, or the Cesium ion token below is invalid.',
+      });
+    }
+  } else {
+    loadOnePoolStreet();
+  }
+}
+
+try{
+  initCesium();
+}catch(err){
+  console.error('Cesium failed to initialise', err);
+  showCesiumFallbackNotice({
+    title: 'The 3D view could not start in this browser',
+    detail: (err && err.message) || String(err),
+    hint: 'Likely a WebGL2 support issue in this browser/GPU, or the Cesium ion token below is invalid.',
+  });
+}
+
+/* ============================================================================
+   10. Site selector — One Pool Street is wired up; Main Campus / East Campus
+   are placeholders for the next rollout phase (their own Ion tileset + a
+   sensor/address list in the same shape as SENSOR_MAP would slot in here).
+============================================================================ */
+document.getElementById('siteSelect').addEventListener('change', (e) => {
+  if(e.target.value !== 'ops'){
+    alert('This site isn\'t wired up yet in the pilot. One Pool Street is the demo case — add its Cesium ion tileset ID and a sensor address list in the same shape as SENSOR_MAP to bring another UCL site online.');
+    e.target.value = 'ops';
+  }
+});
+
+</script>
 </body>
 </html>
